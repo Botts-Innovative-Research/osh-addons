@@ -132,6 +132,34 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
             }
         });
 
+        addFunction("setOperatingMode", (JsonArray args) -> {
+            try {
+                if (args.length() > 0) {
+                    String modeStr = args.getString(0);
+                    RtlSdrConfig.OperatingMode mode = RtlSdrConfig.OperatingMode.valueOf(modeStr.toUpperCase());
+                    driver.setOperatingMode(mode);
+                    callFunction("updateOperatingModeState", driver.getConfiguration().operatingMode.name(),
+                            driver.getConfiguration().sweepStartFrequency, driver.getConfiguration().sweepStopFrequency);
+                }
+            } catch (Throwable t) {
+                log.error("Failed to set operating mode from UI: {}", t.getMessage(), t);
+            }
+        });
+
+        addFunction("setSweepRange", (JsonArray args) -> {
+            try {
+                if (args.length() >= 2) {
+                    double startMhz = args.getNumber(0);
+                    double stopMhz = args.getNumber(1);
+                    driver.setSweepRange(startMhz, stopMhz);
+                    callFunction("updateOperatingModeState", driver.getConfiguration().operatingMode.name(),
+                            driver.getConfiguration().sweepStartFrequency, driver.getConfiguration().sweepStopFrequency);
+                }
+            } catch (Exception e) {
+                log.error("Failed to set sweep range from UI: {}", e.getMessage());
+            }
+        });
+
         addFunction("requestSpectrum", (JsonArray args) -> {
             pushLatestFrame();
         });
@@ -155,10 +183,31 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
                 return;
             }
 
-            int len = frame.powerDb.length;
-            JsonArray jsonArray = Json.createArray();
-            for (int i = 0; i < len; i++) {
-                jsonArray.set(i, Math.round(frame.powerDb[i] * 10.0) / 10.0);
+            float[] powerDb = frame.powerDb;
+            int len = powerDb.length;
+            JsonArray jsonArray;
+
+            if (len > 1200) {
+                // Peak-pooling (max-decimation) for wideband sweep frames
+                // Keeps 100% of RF carrier spikes and narrowband signals intact while reducing JSON payload by 90%
+                int targetPoints = 1000;
+                jsonArray = Json.createArray();
+                for (int i = 0; i < targetPoints; i++) {
+                    int startIdx = (int) ((long) i * len / targetPoints);
+                    int endIdx = (int) ((long) (i + 1) * len / targetPoints);
+                    float maxVal = -150.0f;
+                    for (int j = startIdx; j < endIdx && j < len; j++) {
+                        if (powerDb[j] > maxVal) {
+                            maxVal = powerDb[j];
+                        }
+                    }
+                    jsonArray.set(i, Math.round(maxVal * 10.0) / 10.0);
+                }
+            } else {
+                jsonArray = Json.createArray();
+                for (int i = 0; i < len; i++) {
+                    jsonArray.set(i, Math.round(powerDb[i] * 10.0) / 10.0);
+                }
             }
 
             callFunction("updateSpectrum", frame.centerFreqHz, frame.sampleRateHz, jsonArray);
@@ -170,6 +219,9 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
     private boolean lastRecordingState = false;
     private boolean lastAutoGainState = true;
     private double lastTunerGainState = 20.0;
+    private String lastOpMode = "SPECTRUM_AUDIO";
+    private double lastSweepStart = 88.0;
+    private double lastSweepStop = 108.0;
 
     @Override
     public void attach() {
@@ -186,9 +238,14 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
         lastRecordingState = driver.isRecordingAudio();
         lastAutoGainState = driver.getConfiguration().autoGain;
         lastTunerGainState = driver.getConfiguration().tunerGain;
+        lastOpMode = driver.getConfiguration().operatingMode != null ? driver.getConfiguration().operatingMode.name() : "SPECTRUM_AUDIO";
+        lastSweepStart = driver.getConfiguration().sweepStartFrequency;
+        lastSweepStop = driver.getConfiguration().sweepStopFrequency;
+
         callFunction("updateRecordingState", lastRecordingState,
                 driver.getAudioRecorder() != null ? driver.getAudioRecorder().getCurrentFilePath() : "");
         callFunction("updateTunerGainState", lastAutoGainState, lastTunerGainState);
+        callFunction("updateOperatingModeState", lastOpMode, lastSweepStart, lastSweepStop);
         pushLatestFrame();
 
         // Start high-responsiveness 25 Hz refresh timer (every 40 ms)
@@ -217,11 +274,23 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
                         lastTunerGainState = currentTunerGain;
                     }
 
+                    String currentOpMode = driver.getConfiguration().operatingMode != null ? driver.getConfiguration().operatingMode.name() : "SPECTRUM_AUDIO";
+                    double currentSweepStart = driver.getConfiguration().sweepStartFrequency;
+                    double currentSweepStop = driver.getConfiguration().sweepStopFrequency;
+                    boolean modeStateChanged = !currentOpMode.equals(lastOpMode)
+                            || Double.compare(currentSweepStart, lastSweepStart) != 0
+                            || Double.compare(currentSweepStop, lastSweepStop) != 0;
+                    if (modeStateChanged) {
+                        lastOpMode = currentOpMode;
+                        lastSweepStart = currentSweepStart;
+                        lastSweepStop = currentSweepStop;
+                    }
+
                     RtlSdrOutputSpectrum output = driver.getOutputSpectrum();
                     RtlSdrOutputSpectrum.SpectrumFrame frame = (output != null) ? output.getLatestSpectrumFrame() : null;
                     boolean frameChanged = (frame != null && frame.timestamp != lastFrameTimestamp);
 
-                    if (recStateChanged || gainStateChanged || frameChanged) {
+                    if (recStateChanged || gainStateChanged || modeStateChanged || frameChanged) {
                         if (frame != null) {
                             lastFrameTimestamp = frame.timestamp;
                         }
@@ -233,6 +302,9 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
                             }
                             if (gainStateChanged) {
                                 callFunction("updateTunerGainState", currentAutoGain, currentTunerGain);
+                            }
+                            if (modeStateChanged) {
+                                callFunction("updateOperatingModeState", currentOpMode, currentSweepStart, currentSweepStop);
                             }
                             if (frameChanged) {
                                 pushLatestFrame();

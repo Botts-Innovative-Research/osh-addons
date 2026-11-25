@@ -6,7 +6,8 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
     var state = {
         centerFreqHz: 100000000,
         sampleRateHz: 2048000,
-        sweepSpanMhz: 2.0,
+        sweepSpanMhz: 20.0,
+        operatingMode: "SPECTRUM_AUDIO",
         minDb: -100,
         maxDb: -20,
         autoDb: true,
@@ -293,16 +294,33 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
             <div class="rtlsdr-toolbar">
                 <div class="rtlsdr-group">
                     <span id="liveStatus"><span class="rtlsdr-pulse-paused"></span><span style="font-size:12px; font-weight:700; color:#fbbf24;">CONNECTING</span></span>
-                    <span id="freqBadge" class="rtlsdr-badge">100.000 MHz</span>
-                    <input type="number" id="tuneInput" class="rtlsdr-input" step="0.01" value="100.00" title="Center Frequency (MHz)" />
-                    <button id="tuneBtn" class="rtlsdr-btn">Tune</button>
-                    <button id="stepMinus1M" class="rtlsdr-btn rtlsdr-btn-secondary" title="Down 1 MHz">-1M</button>
-                    <button id="stepMinus100k" class="rtlsdr-btn rtlsdr-btn-secondary" title="Down 100 kHz">-100k</button>
-                    <button id="stepPlus100k" class="rtlsdr-btn rtlsdr-btn-secondary" title="Up 100 kHz">+100k</button>
-                    <button id="stepPlus1M" class="rtlsdr-btn rtlsdr-btn-secondary" title="Up 1 MHz">+1M</button>
 
-                    <span class="rtlsdr-label" style="margin-left:8px;">Span:</span>
-                    <span class="rtlsdr-badge" style="font-size:12px; font-weight:600; padding:2px 8px; color:#cbd5e1;">2 MHz</span>
+                    <span class="rtlsdr-label" style="margin-left:6px;">Mode:</span>
+                    <button id="modeStareBtn" class="rtlsdr-btn rtlsdr-btn-active" title="Stare Mode (Spectrum + Demodulation)">Stare</button>
+                    <button id="modeSweepBtn" class="rtlsdr-btn rtlsdr-btn-secondary" title="Wideband Sweep Survey Mode (Spectrum only)">Sweep</button>
+
+                    <!-- Stare Mode Group -->
+                    <div id="stareControlsGroup" class="rtlsdr-group" style="display:flex; align-items:center; gap:6px;">
+                        <span id="freqBadge" class="rtlsdr-badge">100.000 MHz</span>
+                        <input type="number" id="tuneInput" class="rtlsdr-input" step="0.01" value="100.00" title="Center Frequency (MHz)" />
+                        <button id="tuneBtn" class="rtlsdr-btn">Tune</button>
+                        <button id="stepMinus1M" class="rtlsdr-btn rtlsdr-btn-secondary" title="Down 1 MHz">-1M</button>
+                        <button id="stepMinus100k" class="rtlsdr-btn rtlsdr-btn-secondary" title="Down 100 kHz">-100k</button>
+                        <button id="stepPlus100k" class="rtlsdr-btn rtlsdr-btn-secondary" title="Up 100 kHz">+100k</button>
+                        <button id="stepPlus1M" class="rtlsdr-btn rtlsdr-btn-secondary" title="Up 1 MHz">+1M</button>
+                        <span class="rtlsdr-label" style="margin-left:4px;">Span:</span>
+                        <span class="rtlsdr-badge" style="font-size:12px; font-weight:600; padding:2px 8px; color:#cbd5e1;">2.048 MHz</span>
+                    </div>
+
+                    <!-- Sweep Mode Group -->
+                    <div id="sweepControlsGroup" class="rtlsdr-group" style="display:none; align-items:center; gap:6px;">
+                        <span class="rtlsdr-label">Start:</span>
+                        <input type="number" id="sweepStartInput" class="rtlsdr-input" step="2" value="88.00" title="Sweep Start Frequency (MHz)" style="width:72px;" />
+                        <span class="rtlsdr-label">Stop:</span>
+                        <input type="number" id="sweepStopInput" class="rtlsdr-input" step="2" value="108.00" title="Sweep Stop Frequency (MHz)" style="width:72px;" />
+                        <span id="sweepSpanBadge" class="rtlsdr-badge" style="font-size:12px; font-weight:600; padding:2px 8px; color:#38bdf8;">Span: 20.0 MHz</span>
+                        <button id="sweepApplyBtn" class="rtlsdr-btn" title="Apply Sweep Range (2 to 20 MHz span in multiples of 2 MHz)">Set Sweep</button>
+                    </div>
                 </div>
 
                 <div class="rtlsdr-group">
@@ -340,7 +358,7 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
             </div>
 
             <!-- Audio Demodulator Toolbar -->
-            <div class="rtlsdr-toolbar" style="background: #111a24; border-color: #1e293b; padding: 6px 12px;">
+            <div id="audioToolbar" class="rtlsdr-toolbar" style="background: #111a24; border-color: #1e293b; padding: 6px 12px; transition: opacity 0.2s ease;">
                 <div class="rtlsdr-group">
                     <span class="rtlsdr-label" style="color: #38bdf8;">Demod:</span>
                     <select id="audioModeSelect" class="rtlsdr-select" style="font-weight: 600;">
@@ -437,6 +455,15 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
     `;
 
     // DOM Elements
+    var modeStareBtn = container.querySelector("#modeStareBtn");
+    var modeSweepBtn = container.querySelector("#modeSweepBtn");
+    var stareControlsGroup = container.querySelector("#stareControlsGroup");
+    var sweepControlsGroup = container.querySelector("#sweepControlsGroup");
+    var sweepStartInput = container.querySelector("#sweepStartInput");
+    var sweepStopInput = container.querySelector("#sweepStopInput");
+    var sweepSpanBadge = container.querySelector("#sweepSpanBadge");
+    var sweepApplyBtn = container.querySelector("#sweepApplyBtn");
+    var audioToolbar = container.querySelector("#audioToolbar");
     var freqBadge = container.querySelector("#freqBadge");
     var peakBadge = container.querySelector("#peakBadge");
     var fpsBadge = container.querySelector("#fpsBadge");
@@ -738,7 +765,133 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
     if (window.ResizeObserver) {
         new ResizeObserver(syncCanvasWidth).observe(spectrumContainer);
     }
-    setTimeout(syncCanvasWidth, 50);
+    // Operating Mode & Sweep Range Handling
+    function setModeUI(mode) {
+        var prevMode = state.operatingMode;
+        state.operatingMode = mode;
+        if (mode === "SWEEP_SURVEY") {
+            state.smoothedBins = null;
+            state.peakHoldBins = null;
+            modeSweepBtn.classList.add("rtlsdr-btn-active");
+            modeSweepBtn.classList.remove("rtlsdr-btn-secondary");
+            modeStareBtn.classList.remove("rtlsdr-btn-active");
+            modeStareBtn.classList.add("rtlsdr-btn-secondary");
+            stareControlsGroup.style.display = "none";
+            sweepControlsGroup.style.display = "flex";
+            if (audioToolbar) {
+                audioToolbar.style.opacity = "0.5";
+                audioToolbar.style.pointerEvents = "none";
+            }
+            audioStatusBadge.textContent = "Sweep Active (Audio Paused)";
+            audioStatusBadge.style.color = "#fbbf24";
+        } else {
+            if (prevMode === "SWEEP_SURVEY") {
+                state.smoothedBins = null;
+                state.peakHoldBins = null;
+                state.sampleRateHz = 2048000;
+            }
+            modeStareBtn.classList.add("rtlsdr-btn-active");
+            modeStareBtn.classList.remove("rtlsdr-btn-secondary");
+            modeSweepBtn.classList.remove("rtlsdr-btn-active");
+            modeSweepBtn.classList.add("rtlsdr-btn-secondary");
+            stareControlsGroup.style.display = "flex";
+            sweepControlsGroup.style.display = "none";
+            if (audioToolbar) {
+                audioToolbar.style.opacity = "1.0";
+                audioToolbar.style.pointerEvents = "auto";
+            }
+            if (!isListening) {
+                audioStatusBadge.textContent = "Muted";
+                audioStatusBadge.style.color = "#64748b";
+            } else {
+                var modeLabel = audioModeSelect.value === "WFM_STEREO" ? "WFM Stereo" : audioModeSelect.value;
+                audioStatusBadge.textContent = "48 kHz (" + modeLabel + ")";
+                audioStatusBadge.style.color = "#4ade80";
+            }
+        }
+    }
+
+    function alignSweepValues(start, stop) {
+        if (isNaN(start)) start = 88.0;
+        if (isNaN(stop)) stop = 108.0;
+        if (start < 0.1) start = 0.1;
+        if (stop <= start) stop = start + 2.0;
+
+        var span = stop - start;
+        // Round span to nearest multiple of 2.0 MHz, clamped between 2.0 and 20.0 MHz
+        var roundedSpan = Math.round(span / 2.0) * 2.0;
+        if (roundedSpan < 2.0) roundedSpan = 2.0;
+        if (roundedSpan > 20.0) roundedSpan = 20.0;
+
+        start = Math.round(start * 10.0) / 10.0;
+        stop = Math.round((start + roundedSpan) * 10.0) / 10.0;
+
+        return { start: start, stop: stop, span: roundedSpan };
+    }
+
+    function updateSweepSpanBadge() {
+        var start = parseFloat(sweepStartInput.value);
+        var stop = parseFloat(sweepStopInput.value);
+        var aligned = alignSweepValues(start, stop);
+        sweepSpanBadge.textContent = "Span: " + aligned.span.toFixed(1) + " MHz";
+    }
+
+    sweepStartInput.addEventListener("input", updateSweepSpanBadge);
+    sweepStopInput.addEventListener("input", updateSweepSpanBadge);
+
+    function applySweepRange() {
+        var start = parseFloat(sweepStartInput.value);
+        var stop = parseFloat(sweepStopInput.value);
+        var aligned = alignSweepValues(start, stop);
+        sweepStartInput.value = aligned.start.toFixed(2);
+        sweepStopInput.value = aligned.stop.toFixed(2);
+        sweepSpanBadge.textContent = "Span: " + aligned.span.toFixed(1) + " MHz";
+
+        if (state.operatingMode !== "SWEEP_SURVEY") {
+            setModeUI("SWEEP_SURVEY");
+            if (self.setOperatingMode) {
+                self.setOperatingMode("SWEEP_SURVEY");
+            }
+        }
+        if (self.setSweepRange) {
+            self.setSweepRange(aligned.start, aligned.stop);
+        }
+    }
+
+    sweepApplyBtn.addEventListener("click", applySweepRange);
+    sweepStartInput.addEventListener("keydown", function(e) { if (e.key === "Enter") applySweepRange(); });
+    sweepStopInput.addEventListener("keydown", function(e) { if (e.key === "Enter") applySweepRange(); });
+
+    modeStareBtn.addEventListener("click", function() {
+        if (state.operatingMode !== "SPECTRUM_AUDIO") {
+            setModeUI("SPECTRUM_AUDIO");
+            if (self.setOperatingMode) {
+                self.setOperatingMode("SPECTRUM_AUDIO");
+            }
+        }
+    });
+
+    modeSweepBtn.addEventListener("click", function() {
+        if (state.operatingMode !== "SWEEP_SURVEY") {
+            setModeUI("SWEEP_SURVEY");
+            if (self.setOperatingMode) {
+                self.setOperatingMode("SWEEP_SURVEY");
+            }
+        }
+    });
+
+    self.updateOperatingModeState = function(mode, sweepStart, sweepStop) {
+        if (mode) {
+            setModeUI(mode);
+        }
+        if (sweepStart !== undefined && sweepStart !== null) {
+            sweepStartInput.value = Number(sweepStart).toFixed(2);
+        }
+        if (sweepStop !== undefined && sweepStop !== null) {
+            sweepStopInput.value = Number(sweepStop).toFixed(2);
+        }
+        updateSweepSpanBadge();
+    };
 
     // Event Listeners for UI Controls
     function doTune(mhz) {
@@ -848,6 +1001,7 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
     });
 
     // Mouse Tracking / Crosshair / Click to Tune
+    var mouseMovePending = false;
     function handleMouseMove(e, canvas) {
         var rect = canvas.getBoundingClientRect();
         var x = e.clientX - rect.left;
@@ -872,7 +1026,13 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
             tooltip.innerHTML = freqMhz + " MHz";
         }
 
-        drawSpectrum();
+        if (!mouseMovePending) {
+            mouseMovePending = true;
+            window.requestAnimationFrame(function() {
+                mouseMovePending = false;
+                drawSpectrum();
+            });
+        }
     }
 
     spectrumCanvas.addEventListener("mousemove", function(e) { handleMouseMove(e, spectrumCanvas); });
@@ -895,6 +1055,14 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
         var startHz = state.centerFreqHz - spanHz / 2.0;
         var freqAtX = startHz + (x / rect.width) * spanHz;
         var freqMhz = freqAtX / 1e6;
+
+        if (state.operatingMode === "SWEEP_SURVEY") {
+            // Snap back to stare mode centered at the clicked frequency
+            setModeUI("SPECTRUM_AUDIO");
+            if (self.setOperatingMode) {
+                self.setOperatingMode("SPECTRUM_AUDIO");
+            }
+        }
         doTune(freqMhz);
     }
     spectrumCanvas.addEventListener("click", function(e) { handleClickToTune(e, spectrumCanvas); });
@@ -961,7 +1129,7 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
         // Draw vertical frequency grid lines
         var spanHz = state.sampleRateHz;
         var startFreqHz = state.centerFreqHz - (spanHz / 2.0);
-        var numFreqDivs = 8;
+        var numFreqDivs = spanHz > 3e6 ? Math.min(10, Math.max(4, Math.round(spanHz / 2e6))) : 8;
         specCtx.strokeStyle = "#172033";
         for (var f = 0; f <= numFreqDivs; f++) {
             var x = (f / numFreqDivs) * w;
@@ -1140,7 +1308,7 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
 
     // Play incoming audio chunks via Web Audio API (mono or stereo)
     self.playAudioChunk = function(base64Pcm, channels) {
-        if (!isListening || !audioCtx || !base64Pcm || audioCtx.state !== "running") return;
+        if (!isListening || state.operatingMode === "SWEEP_SURVEY" || !audioCtx || !base64Pcm || audioCtx.state !== "running") return;
 
         try {
             var ch = (channels === 2) ? 2 : 1;
@@ -1220,12 +1388,14 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
         state.centerFreqHz = centerFreqHz;
         state.sampleRateHz = sampleRateHz;
 
-        var mhz = centerFreqHz / 1e6;
-        var curText = mhz.toFixed(3) + " MHz";
-        if (freqBadge.textContent !== curText) {
-            freqBadge.textContent = curText;
-            if (document.activeElement !== tuneInput) {
-                tuneInput.value = mhz.toFixed(3);
+        if (state.operatingMode !== "SWEEP_SURVEY") {
+            var mhz = centerFreqHz / 1e6;
+            var curText = mhz.toFixed(3) + " MHz";
+            if (freqBadge.textContent !== curText) {
+                freqBadge.textContent = curText;
+                if (document.activeElement !== tuneInput) {
+                    tuneInput.value = mhz.toFixed(3);
+                }
             }
         }
 
@@ -1313,17 +1483,20 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
         var peakFreqHz = startHz + (maxIdx / numBins) * spanHz;
         peakBadge.textContent = "Peak: " + (peakFreqHz / 1e6).toFixed(3) + " MHz (" + maxPower.toFixed(1) + " dB)";
 
+        lastFrameRecvTime = Date.now();
+
         // Draw spectrum & waterfall
         drawSpectrum();
         updateWaterfall(state.smoothedBins);
     };
 
-    // Periodic client polling to guarantee continuous data flow
+    // Watchdog fallback polling only if server push pauses (>2.5 seconds)
+    var lastFrameRecvTime = Date.now();
     var pollTimer = setInterval(function() {
-        if (!state.paused && self.requestSpectrum) {
+        if (!state.paused && self.requestSpectrum && (Date.now() - lastFrameRecvTime > 2500)) {
             self.requestSpectrum();
         }
-    }, 100);
+    }, 1000);
 
     // Initial draw
     drawSpectrum();

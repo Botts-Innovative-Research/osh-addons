@@ -65,6 +65,26 @@ public interface RtlSdrNative extends Library {
                     }
                 }
             }
+        } else {
+            // Linux / Docker / Unix environment search paths
+            String[] linuxPaths = new String[] {
+                    "/usr/local/lib",
+                    "/usr/local/lib/x86_64-linux-gnu",
+                    "/usr/local/lib/aarch64-linux-gnu",
+                    "/usr/lib",
+                    "/usr/lib/x86_64-linux-gnu",
+                    "/usr/lib/aarch64-linux-gnu",
+                    "/usr/lib/arm-linux-gnueabihf",
+                    "/lib",
+                    "/lib/x86_64-linux-gnu",
+                    "/lib/aarch64-linux-gnu"
+            };
+            for (String p : linuxPaths) {
+                if (new File(p).isDirectory()) {
+                    NativeLibrary.addSearchPath("rtlsdr", p);
+                    NativeLibrary.addSearchPath("libusb-1.0", p);
+                }
+            }
         }
         return Native.load("rtlsdr", RtlSdrNative.class);
     }

@@ -18,6 +18,7 @@ import org.sensorhub.impl.sensor.AbstractSensorModule;
 import org.sensorhub.impl.sensor.rtlsdr.controls.RtlSdrControlReceiver;
 import org.sensorhub.impl.sensor.rtlsdr.dsp.RtlSdrAudioDemodulator;
 import org.sensorhub.impl.sensor.rtlsdr.dsp.RtlSdrAudioRecorder;
+import org.sensorhub.impl.sensor.rtlsdr.dsp.RtlSdrSweepEngine;
 import org.sensorhub.impl.sensor.rtlsdr.lib.RtlSdrDevice;
 import org.sensorhub.impl.sensor.rtlsdr.outputs.RtlSdrOutputAdsb;
 import org.sensorhub.impl.sensor.rtlsdr.outputs.RtlSdrOutputAis;
@@ -55,6 +56,7 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
     private RtlSdrOutputAis outputAis;
     private final RtlSdrAudioDemodulator audioDemodulator = new RtlSdrAudioDemodulator();
     private final RtlSdrAudioRecorder audioRecorder = new RtlSdrAudioRecorder();
+    private final RtlSdrSweepEngine sweepEngine = new RtlSdrSweepEngine(this);
     private ScheduledExecutorService keepAliveExecutor;
 
     @Override
@@ -184,7 +186,16 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
         super.doStart();
 
         try {
-            if (device == null || !device.isOpen() || device.getCurrentDeviceIndex() != config.deviceIndex) {
+            int targetIndex = config.deviceIndex;
+            if (config.serialNumber != null && !config.serialNumber.isBlank()) {
+                int indexBySerial = RtlSdrDevice.getIndexBySerial(config.serialNumber.trim());
+                if (indexBySerial >= 0) {
+                    targetIndex = indexBySerial;
+                    getLogger().info("Matched RTL-SDR serial number '{}' to device index {}", config.serialNumber, targetIndex);
+                }
+            }
+
+            if (device == null || !device.isOpen() || device.getCurrentDeviceIndex() != targetIndex) {
                 if (device != null) {
                     try {
                         device.close();
@@ -195,8 +206,8 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
                     }
                 }
                 device = new RtlSdrDevice();
-                getLogger().info("Opening RTL-SDR device index: {}", config.deviceIndex);
-                device.open(config.deviceIndex);
+                getLogger().info("Opening RTL-SDR device index: {}", targetIndex);
+                device.open(targetIndex);
             } else {
                 getLogger().info("Reusing open RTL-SDR device handle (index: {})", device.getCurrentDeviceIndex());
             }
@@ -210,41 +221,15 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
             audioDemodulator.setCwBfoPitchHz((float) config.cwBfoToneHz);
 
             // Set up sample listener dispatching according to active OperatingMode
-            device.clearSampleListeners();
-            device.addSampleListener((buffer, len) -> {
-                long currentFreqHz = Math.round(config.centerFrequency * 1_000_000.0);
-                RtlSdrConfig.OperatingMode mode = config.operatingMode != null ? config.operatingMode : RtlSdrConfig.OperatingMode.SPECTRUM_AUDIO;
-                switch (mode) {
-                    case ADSB_RECEIVER:
-                        if (outputAdsb != null) {
-                            outputAdsb.processSamples(buffer, len, config.sampleRate);
-                        }
-                        if (outputSpectrum != null) {
-                            outputSpectrum.processSamples(buffer, len, 1090_000_000L, config.sampleRate);
-                        }
-                        break;
-                    case AIS_RECEIVER:
-                        if (outputAis != null) {
-                            outputAis.processSamples(buffer, len, config.sampleRate);
-                        }
-                        if (outputSpectrum != null) {
-                            outputSpectrum.processSamples(buffer, len, 162_000_000L, config.sampleRate);
-                        }
-                        break;
-                    case SPECTRUM_AUDIO:
-                    default:
-                        if (outputSpectrum != null) {
-                            outputSpectrum.processSamples(buffer, len, currentFreqHz, config.sampleRate);
-                        }
-                        if (audioDemodulator != null) {
-                            audioDemodulator.processSamples(buffer, len, config.sampleRate);
-                        }
-                        break;
-                }
-            });
+            registerSampleListeners();
 
-            // Start continuous async streaming
+            // Always start continuous async streaming
             device.startStreaming();
+
+            // Start processing according to mode
+            if (config.operatingMode == RtlSdrConfig.OperatingMode.SWEEP_SURVEY) {
+                sweepEngine.start();
+            }
 
             // Publish initial settings
             publishCurrentSettings();
@@ -275,6 +260,7 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
     @Override
     public void doStop() throws SensorHubException {
         stopKeepAliveExecutor();
+        sweepEngine.stop();
         if (audioRecorder != null && audioRecorder.isRecording()) {
             audioRecorder.stopRecording();
         }
@@ -396,16 +382,89 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
         return audioDemodulator;
     }
 
+    private void registerSampleListeners() {
+        if (device == null) return;
+        device.clearSampleListeners();
+        device.addSampleListener((buffer, len) -> {
+            long currentFreqHz = Math.round(config.centerFrequency * 1_000_000.0);
+            RtlSdrConfig.OperatingMode mode = config.operatingMode != null ? config.operatingMode : RtlSdrConfig.OperatingMode.SPECTRUM_AUDIO;
+            switch (mode) {
+                case SWEEP_SURVEY:
+                    if (sweepEngine != null && sweepEngine.isRunning()) {
+                        sweepEngine.onSamples(buffer, len);
+                    }
+                    break;
+                case ADSB_RECEIVER:
+                    if (outputAdsb != null) {
+                        outputAdsb.processSamples(buffer, len, config.sampleRate);
+                    }
+                    if (outputSpectrum != null) {
+                        outputSpectrum.processSamples(buffer, len, 1090_000_000L, config.sampleRate);
+                    }
+                    break;
+                case AIS_RECEIVER:
+                    if (outputAis != null) {
+                        outputAis.processSamples(buffer, len, config.sampleRate);
+                    }
+                    if (outputSpectrum != null) {
+                        outputSpectrum.processSamples(buffer, len, 162_000_000L, config.sampleRate);
+                    }
+                    break;
+                case SPECTRUM_AUDIO:
+                default:
+                    if (outputSpectrum != null) {
+                        outputSpectrum.processSamples(buffer, len, currentFreqHz, config.sampleRate);
+                    }
+                    if (audioDemodulator != null) {
+                        audioDemodulator.processSamples(buffer, len, config.sampleRate);
+                    }
+                    break;
+            }
+        });
+    }
+
     public synchronized void setOperatingMode(RtlSdrConfig.OperatingMode mode) {
+        RtlSdrConfig.OperatingMode prevMode = config.operatingMode;
         config.operatingMode = mode;
-        if (device != null && device.isOpen()) {
+        if (device != null && device.isOpen() && isStarted()) {
             try {
-                configureDevice();
-            } catch (IOException e) {
-                getLogger().error("Error configuring device for operating mode: {}", e.getMessage());
+                if (mode == RtlSdrConfig.OperatingMode.SWEEP_SURVEY) {
+                    sweepEngine.start();
+                } else {
+                    if (sweepEngine.isRunning()) {
+                        sweepEngine.stop();
+                    }
+                    // Reset spectrum output latestFrame so UI immediately switches off wide sweep
+                    if (outputSpectrum != null) {
+                        outputSpectrum.resetFrame();
+                    }
+                    // Retune device back to centerFrequency
+                    long freqHz = Math.round(config.centerFrequency * 1_000_000.0);
+                    device.setCenterFreq(freqHz);
+                }
+            } catch (Throwable t) {
+                getLogger().error("Error switching operating mode to {}: {}", mode, t.getMessage(), t);
             }
         }
         publishCurrentSettings();
+    }
+
+    public synchronized void setSweepRange(double startMhz, double stopMhz) {
+        if (stopMhz <= startMhz) {
+            stopMhz = startMhz + 20.0;
+        }
+        double span = stopMhz - startMhz;
+        span = Math.max(2.0, Math.min(20.0, span));
+        int spanMul2 = (int) Math.round(span / 2.0);
+        if (spanMul2 < 1) spanMul2 = 1;
+        if (spanMul2 > 10) spanMul2 = 10;
+        config.sweepStartFrequency = startMhz;
+        config.sweepStopFrequency = startMhz + (spanMul2 * 2.0);
+        publishCurrentSettings();
+    }
+
+    public RtlSdrSweepEngine getSweepEngine() {
+        return sweepEngine;
     }
 
     public synchronized void setAudioMode(RtlSdrConfig.AudioDemodMode mode) {

@@ -243,6 +243,48 @@ public class RtlSdrOutputSpectrum extends AbstractSensorOutput<RtlSdrDriver> {
         }
     }
 
+    public synchronized void resetFrame() {
+        latestFrame = null;
+        lastStareProcessTime = 0;
+    }
+
+    /**
+     * Ingests and publishes a pre-stitched wideband sweep spectrum frame.
+     */
+    public synchronized void publishSweepFrame(double centerFreqHz, int spanHz, float[] freqAxis, float[] powerDb) {
+        if (powerDb == null || powerDb.length == 0) return;
+        long now = System.currentTimeMillis();
+        int N = powerDb.length;
+        latestFrame = new SpectrumFrame(now, centerFreqHz, spanHz, freqAxis, powerDb);
+
+        if (dataStruct != null && eventHandler != null) {
+            try {
+                ((DataArrayImpl) freqAxisArray).updateSize(N);
+                ((DataArrayImpl) amplitudeArray).updateSize(N);
+
+                DataBlock dataBlock = dataStruct.createDataBlock();
+                OffsetDateTime odt = Instant.ofEpochMilli(now).atOffset(ZoneOffset.UTC);
+
+                dataBlock.setDateTime(0, odt);
+                dataBlock.setDoubleValue(1, centerFreqHz);
+                dataBlock.setIntValue(2, N);
+                for (int i = 0; i < N; i++) {
+                    dataBlock.setFloatValue(3 + i, freqAxis != null ? freqAxis[i] : (float) (centerFreqHz - spanHz / 2.0 + i * ((double) spanHz / N)));
+                }
+                dataBlock.setIntValue(3 + N, N);
+                for (int i = 0; i < N; i++) {
+                    dataBlock.setFloatValue(3 + N + 1 + i, powerDb[i]);
+                }
+
+                latestRecord = dataBlock;
+                latestRecordTime = now;
+                eventHandler.publish(new DataEvent(latestRecordTime, RtlSdrOutputSpectrum.this, dataBlock));
+            } catch (Exception e) {
+                logger.error("Failed to publish RTL-SDR sweep spectrum data: {}", e.getMessage());
+            }
+        }
+    }
+
 
     /**
      * In-place radix-2 Cooley-Tukey complex FFT.

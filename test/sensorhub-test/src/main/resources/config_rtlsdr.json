@@ -70,7 +70,7 @@
     "serialNumber": "rtlsdr001",
     "deviceIndex": 0,
     "centerFrequency": 98.9,
-    "sampleRate": 2000000,
+    "sampleRate": 2048000,
     "tunerGain": 10.0,
     "autoGain": false,
     "agcMode": false,

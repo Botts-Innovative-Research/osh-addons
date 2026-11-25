@@ -21,6 +21,7 @@ public class RtlSdrConfig extends SensorConfig {
 
     public enum OperatingMode {
         SPECTRUM_AUDIO,
+        SWEEP_SURVEY,
         ADSB_RECEIVER,
         AIS_RECEIVER
     }
@@ -37,7 +38,7 @@ public class RtlSdrConfig extends SensorConfig {
     }
 
     @DisplayInfo.Required
-    @DisplayInfo(label = "Operating Mode", desc = "Driver operating mode: Spectrum/Audio monitor, 1090 MHz ADS-B Aircraft Receiver, or 162 MHz Marine AIS Receiver")
+    @DisplayInfo(label = "Operating Mode", desc = "Driver operating mode: Spectrum/Audio monitor, Wideband Sweep Survey, 1090 MHz ADS-B Aircraft Receiver, or 162 MHz Marine AIS Receiver")
     public OperatingMode operatingMode = OperatingMode.SPECTRUM_AUDIO;
 
     @DisplayInfo.Required
@@ -51,6 +52,18 @@ public class RtlSdrConfig extends SensorConfig {
     @DisplayInfo.Required
     @DisplayInfo(label = "Center Frequency (MHz)", desc = "Tuned center frequency in MHz (e.g. 100.0 for FM, 433.92 for ISM)")
     public double centerFrequency = 98.0;
+
+    @DisplayInfo(label = "Sweep Start Frequency (MHz)", desc = "Start frequency in MHz for wideband sweep survey (e.g. 88.0)")
+    public double sweepStartFrequency = 88.0;
+
+    @DisplayInfo(label = "Sweep Stop Frequency (MHz)", desc = "Stop frequency in MHz for wideband sweep survey (e.g. 108.0, 2 to 20 MHz span in 2 MHz increments)")
+    public double sweepStopFrequency = 108.0;
+
+    @DisplayInfo(label = "Sweep Hop Delay (ms)", desc = "Settling and dwell delay in milliseconds after retuning each 2 MHz hop during sweep survey")
+    public int sweepHopDelayMs = 50;
+
+    @DisplayInfo(label = "Sweep Cycle Delay (ms)", desc = "Delay in milliseconds between successive sweep survey scans")
+    public int sweepCycleDelayMs = 20;
 
     @DisplayInfo.Required
     @DisplayInfo(label = "Sample Rate (SPS)", desc = "Sample rate in samples/second (typically 2048000, 2400000, or 2560000)")

@@ -35,6 +35,8 @@ public class RtlSdrDevice {
     private final RtlSdrNative nativeLib;
     private Pointer devPointer = null;
     private int currentDeviceIndex = -1;
+    private int currentDirectSamplingMode = -1;
+    private int currentSampleRate = -1;
     private Thread asyncThread = null;
     private volatile boolean streaming = false;
 
@@ -58,6 +60,15 @@ public class RtlSdrDevice {
 
     public static String getDeviceName(int index) {
         return RtlSdrNative.INSTANCE.rtlsdr_get_device_name(index);
+    }
+
+    public static int getIndexBySerial(String serial) {
+        if (serial == null || serial.isBlank()) return -1;
+        try {
+            return RtlSdrNative.INSTANCE.rtlsdr_get_index_by_serial(serial);
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     public synchronized void open(int index) throws IOException {
@@ -93,6 +104,8 @@ public class RtlSdrDevice {
         }
         devPointer = devRef.getValue();
         currentDeviceIndex = index;
+        currentDirectSamplingMode = 0;
+        currentSampleRate = -1;
         logger.info("Successfully opened RTL-SDR device index: {}", index);
     }
 
@@ -128,6 +141,8 @@ public class RtlSdrDevice {
             } finally {
                 devPointer = null;
                 currentDeviceIndex = -1;
+                currentDirectSamplingMode = -1;
+                currentSampleRate = -1;
                 asyncCallback = null;
             }
             try {
@@ -166,10 +181,14 @@ public class RtlSdrDevice {
 
     public synchronized void setSampleRate(int rateHz) throws IOException {
         ensureOpen();
+        if (rateHz == currentSampleRate) {
+            return;
+        }
         int rc = nativeLib.rtlsdr_set_sample_rate(devPointer, rateHz);
         if (rc < 0) {
             throw new IOException("Failed to set sample rate (code: " + rc + ")");
         }
+        currentSampleRate = rateHz;
     }
 
     public synchronized int getSampleRate() throws IOException {
@@ -236,10 +255,14 @@ public class RtlSdrDevice {
 
     public synchronized void setDirectSampling(int mode) throws IOException {
         ensureOpen();
+        if (mode == currentDirectSamplingMode) {
+            return;
+        }
         int rc = nativeLib.rtlsdr_set_direct_sampling(devPointer, mode);
         if (rc < 0) {
             throw new IOException("Failed to set direct sampling mode (code: " + rc + ")");
         }
+        currentDirectSamplingMode = mode;
     }
 
     public synchronized void setBiasTee(boolean enable) throws IOException {
@@ -318,7 +341,6 @@ public class RtlSdrDevice {
 
     public synchronized void stopStreaming() {
         streaming = false;
-        listeners.clear(); // Immediately stop sample dispatching so asyncThread exits quickly
         if (devPointer != null) {
             try {
                 int cancelRc = nativeLib.rtlsdr_cancel_async(devPointer);
@@ -340,6 +362,12 @@ public class RtlSdrDevice {
             Thread.sleep(600);
         } catch (InterruptedException ignored) {
             Thread.currentThread().interrupt();
+        }
+        if (devPointer != null) {
+            try {
+                nativeLib.rtlsdr_reset_buffer(devPointer);
+            } catch (Throwable ignored) {
+            }
         }
         // asyncCallback is kept pinned until close() to avoid JNA thunk deallocation during teardown
     }
