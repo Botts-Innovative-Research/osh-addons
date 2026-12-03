@@ -116,13 +116,30 @@ public class RtlSdrOutputAdsb extends AbstractSensorOutput<RtlSdrDriver> {
         dataEncoding = sweHelper.newTextEncoding(",", "\n");
 
         decoder.addListener(this::enqueueAircraftState);
+    }
 
+    /**
+     * Starts the dispatch worker thread. Called from the driver's doStart().
+     */
+    public synchronized void startDispatch() {
+        stopDispatch();
+        dispatchQueue.clear();
         dispatchExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "Adsb-DispatchWorker");
             t.setDaemon(true);
             return t;
         });
         dispatchExecutor.submit(this::processDispatchQueue);
+    }
+
+    /**
+     * Stops the dispatch worker thread. Called from the driver's doStop(); safe to call repeatedly.
+     */
+    public synchronized void stopDispatch() {
+        if (dispatchExecutor != null) {
+            dispatchExecutor.shutdownNow();
+            dispatchExecutor = null;
+        }
     }
 
     public AdsbDecoder getDecoder() {

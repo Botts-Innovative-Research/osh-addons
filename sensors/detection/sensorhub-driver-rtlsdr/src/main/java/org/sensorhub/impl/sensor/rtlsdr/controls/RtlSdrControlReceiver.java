@@ -188,6 +188,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
         }
 
         RtlSdrConfig config = parentSensor.getConfiguration();
+        java.util.List<String> errors = new java.util.ArrayList<>();
 
         // 1. Center Frequency
         try {
@@ -201,7 +202,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.error("Error setting center frequency: {}", e.getMessage(), e);
-            throw new CommandException("Error setting center frequency: " + e.getMessage(), e);
+            errors.add("center frequency: " + e.getMessage());
         }
 
         // 2. Tuner Gain
@@ -214,9 +215,9 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
                     parentSensor.setTunerGain(newGain);
                 }
             }
-        } catch (NumberFormatException ignored) {
         } catch (Exception e) {
             log.warn("Error setting tuner gain: {}", e.getMessage());
+            errors.add("tuner gain: " + e.getMessage());
         }
 
         // 3. Auto Gain Control
@@ -231,6 +232,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.warn("Error setting auto gain: {}", e.getMessage());
+            errors.add("auto gain: " + e.getMessage());
         }
 
         // 4. Sample Rate (only change if explicitly modified from current rate)
@@ -245,6 +247,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.warn("Error setting sample rate: {}", e.getMessage());
+            errors.add("sample rate: " + e.getMessage());
         }
 
         // 5. Digital AGC
@@ -259,6 +262,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.warn("Error setting digital AGC: {}", e.getMessage());
+            errors.add("digital AGC: " + e.getMessage());
         }
 
         // 6. Operating Mode
@@ -274,6 +278,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.warn("Error setting operating mode: {}", e.getMessage());
+            errors.add("operating mode: " + e.getMessage());
         }
 
         // 7. Audio Demodulation Mode
@@ -289,6 +294,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.warn("Error setting audio demod mode: {}", e.getMessage());
+            errors.add("audio demod mode: " + e.getMessage());
         }
 
         // 8. Record Audio Toggle
@@ -303,6 +309,12 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             }
         } catch (Exception e) {
             log.warn("Error setting audio recording state: {}", e.getMessage());
+            errors.add("audio recording state: " + e.getMessage());
+        }
+
+        // Report failure to the caller instead of silently claiming success
+        if (!errors.isEmpty()) {
+            throw new CommandException("Failed to apply: " + String.join("; ", errors));
         }
 
         return true;

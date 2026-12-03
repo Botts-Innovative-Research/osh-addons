@@ -37,11 +37,8 @@ public class RtlSdrDevice {
     private int currentDeviceIndex = -1;
     private int currentDirectSamplingMode = -1;
     private int currentSampleRate = -1;
-    private Thread asyncThread = null;
+    private Thread readerThread = null;
     private volatile boolean streaming = false;
-
-    // Strong reference to JNA callback to prevent garbage collection while async streaming
-    private RtlSdrNative.RtlSdrReadAsyncCallback asyncCallback = null;
     private final AtomicLong totalBytesReceived = new AtomicLong();
 
     private final List<SampleListener> listeners = new CopyOnWriteArrayList<>();
@@ -109,25 +106,13 @@ public class RtlSdrDevice {
         logger.info("Successfully opened RTL-SDR device index: {}", index);
     }
 
-    public synchronized void close() {
-        if (streaming || asyncThread != null) {
-            stopStreaming();
-        }
-        if (devPointer != null) {
-            try {
-                // Ensure native async read loop has fully returned before closing device
-                if (asyncThread != null) {
-                    try {
-                        asyncThread.join(5000);
-                    } catch (InterruptedException ignored) {
-                        Thread.currentThread().interrupt();
-                    }
-                    asyncThread = null;
-                }
-                // Settle delay before native close to ensure cancelled async URB completion routines have completely finished
-                Thread.sleep(500);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+    public void close() {
+        // Stop the reader thread first, outside the device lock, so it can finish its last read
+        stopStreaming();
+
+        synchronized (this) {
+            if (devPointer == null) {
+                return;
             }
             try {
                 int rc = nativeLib.rtlsdr_close(devPointer);
@@ -143,11 +128,10 @@ public class RtlSdrDevice {
                 currentDeviceIndex = -1;
                 currentDirectSamplingMode = -1;
                 currentSampleRate = -1;
-                asyncCallback = null;
             }
             try {
-                // Post-close delay for Windows OS USB stack to release WinUSB interface
-                Thread.sleep(500);
+                // Give the Windows USB stack a moment to release the WinUSB interface
+                Thread.sleep(250);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
@@ -289,87 +273,97 @@ public class RtlSdrDevice {
         startStreaming(DEFAULT_BUF_NUM, DEFAULT_BUF_LEN);
     }
 
+    /**
+     * Starts continuous streaming using blocking rtlsdr_read_sync calls on a dedicated thread.
+     * <p>
+     * Synchronous reads are used instead of rtlsdr_read_async because the bundled librtlsdr
+     * (v0.5.3) frees async transfers on cancel while libusb on Windows may still reference them,
+     * which crashes the subsequent rtlsdr_close and leaves the USB interface claimed (open then
+     * fails with -3 until the JVM exits).
+     *
+     * @param bufNum unused, kept for API compatibility
+     * @param bufLen bytes per read (must be a multiple of 512)
+     */
     public synchronized void startStreaming(int bufNum, int bufLen) throws IOException {
         ensureOpen();
         if (streaming) {
             return;
         }
 
-        nativeLib.rtlsdr_reset_buffer(devPointer);
+        int rc = nativeLib.rtlsdr_reset_buffer(devPointer);
+        if (rc < 0) {
+            throw new IOException("Failed to reset RTL-SDR buffer (code: " + rc + ")");
+        }
         streaming = true;
         totalBytesReceived.set(0);
 
-        this.asyncCallback = (buf, len, ctx) -> {
-            if (!streaming || buf == null || len <= 0) {
-                return;
-            }
-            long total = totalBytesReceived.addAndGet(len);
-            if (total <= len || total % (len * 20) < len) {
-                logger.debug("Received RTL-SDR sample buffer: len={}, totalBytes={}", len, total);
-            }
-
-            byte[] byteArray = buf.getByteArray(0, len);
-            for (SampleListener listener : listeners) {
-                try {
-                    listener.onSamples(byteArray, len);
-                } catch (Exception e) {
-                    logger.error("Error in RTL-SDR sample listener", e);
-                }
-            }
-        };
-
-        asyncThread = new Thread(() -> {
-            logger.info("Starting RTL-SDR async read streaming (bufNum={}, bufLen={})...", bufNum, bufLen);
-            try {
-                int rc = nativeLib.rtlsdr_read_async(devPointer, asyncCallback, null, bufNum, bufLen);
-                if (rc == -5) {
-                    logger.debug("RTL-SDR async read ended normally on cancel (code -5)");
-                } else {
-                    logger.info("RTL-SDR async read ended with code: {}", rc);
-                }
-            } catch (Throwable t) {
-                if (streaming) {
-                    logger.error("Error during RTL-SDR async read", t);
-                }
-            } finally {
-                streaming = false;
-            }
-        }, "RtlSdr-AsyncReader");
-        asyncThread.setDaemon(true);
-        asyncThread.start();
+        final Pointer dev = devPointer;
+        final int readLen = Math.max(512, (bufLen / 512) * 512);
+        Thread t = new Thread(() -> readLoop(dev, readLen), "RtlSdr-SyncReader");
+        t.setDaemon(true);
+        readerThread = t;
+        t.start();
     }
 
-    public synchronized void stopStreaming() {
-        streaming = false;
-        if (devPointer != null) {
-            try {
-                int cancelRc = nativeLib.rtlsdr_cancel_async(devPointer);
-                logger.debug("rtlsdr_cancel_async returned: {}", cancelRc);
-            } catch (Throwable t) {
-                logger.warn("Error canceling RTL-SDR async read: {}", t.getMessage());
+    private void readLoop(Pointer dev, int readLen) {
+        logger.info("Starting RTL-SDR sync read streaming (bufLen={})...", readLen);
+        IntByReference nRead = new IntByReference();
+        try {
+            while (streaming) {
+                // Fresh buffer per read: listeners may keep a reference to the array
+                byte[] buf = new byte[readLen];
+                int rc = nativeLib.rtlsdr_read_sync(dev, buf, readLen, nRead);
+                if (!streaming) {
+                    break;
+                }
+                if (rc < 0) {
+                    logger.error("RTL-SDR sync read failed (code: {}), stopping stream", rc);
+                    break;
+                }
+                int len = nRead.getValue();
+                if (len <= 0) {
+                    continue;
+                }
+                long total = totalBytesReceived.addAndGet(len);
+                if (total <= len || total % ((long) len * 20) < len) {
+                    logger.debug("Received RTL-SDR sample buffer: len={}, totalBytes={}", len, total);
+                }
+                for (SampleListener listener : listeners) {
+                    try {
+                        listener.onSamples(buf, len);
+                    } catch (Exception e) {
+                        logger.error("Error in RTL-SDR sample listener", e);
+                    }
+                }
             }
+        } catch (Throwable t) {
+            if (streaming) {
+                logger.error("Error during RTL-SDR sync read", t);
+            }
+        } finally {
+            streaming = false;
+            logger.debug("RTL-SDR sync read loop ended");
         }
-        if (asyncThread != null) {
+    }
+
+    public void stopStreaming() {
+        Thread t;
+        synchronized (this) {
+            streaming = false;
+            t = readerThread;
+            readerThread = null;
+        }
+        // Join outside the lock: each read returns within one buffer period (~65 ms at 2 MS/s)
+        if (t != null && t != Thread.currentThread()) {
             try {
-                asyncThread.join(6000);
+                t.join(3000);
+                if (t.isAlive()) {
+                    logger.warn("RTL-SDR reader thread did not exit within 3 s");
+                }
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
             }
-            asyncThread = null;
         }
-        try {
-            // Windows WinUSB settling delay to let cancelled asynchronous URB completion routines drain
-            Thread.sleep(600);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        if (devPointer != null) {
-            try {
-                nativeLib.rtlsdr_reset_buffer(devPointer);
-            } catch (Throwable ignored) {
-            }
-        }
-        // asyncCallback is kept pinned until close() to avoid JNA thunk deallocation during teardown
     }
 
     public boolean isStreaming() {

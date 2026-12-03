@@ -220,6 +220,10 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
             audioDemodulator.setSquelchThresholdDb((float) config.squelchThreshold);
             audioDemodulator.setCwBfoPitchHz((float) config.cwBfoToneHz);
 
+            // Start ADS-B / AIS dispatch workers (stopped again in doStop)
+            outputAdsb.startDispatch();
+            outputAis.startDispatch();
+
             // Set up sample listener dispatching according to active OperatingMode
             registerSampleListeners();
 
@@ -245,6 +249,7 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
 
         } catch (Throwable t) {
             getLogger().error("Failed to start RTL-SDR device", t);
+            stopDispatchWorkers();
             if (device != null) {
                 try {
                     device.close();
@@ -259,20 +264,49 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
 
     @Override
     public void doStop() throws SensorHubException {
+        // Must be null-safe (also runs after a failed doStart) and must never throw,
+        // otherwise the module is left wedged in STOPPING.
         stopKeepAliveExecutor();
-        sweepEngine.stop();
-        if (audioRecorder != null && audioRecorder.isRecording()) {
-            audioRecorder.stopRecording();
+        try {
+            sweepEngine.stop();
+        } catch (Throwable t) {
+            getLogger().warn("Error stopping sweep engine: {}", t.getMessage());
         }
-        if (device != null && device.isOpen()) {
+        try {
+            if (audioRecorder.isRecording()) {
+                audioRecorder.stopRecording();
+            }
+        } catch (Throwable t) {
+            getLogger().warn("Error stopping audio recording: {}", t.getMessage());
+        }
+        stopDispatchWorkers();
+
+        // Release the USB device so it is not left claimed while the module is stopped
+        // or when the hub shuts down (cleanup() only runs on module deletion).
+        if (device != null) {
             try {
-                device.stopStreaming();
+                if (device.isOpen()) {
+                    device.stopStreaming();
+                }
+                device.close();
             } catch (Throwable t) {
-                getLogger().warn("Error stopping RTL-SDR streaming: {}", t.getMessage());
+                getLogger().warn("Error closing RTL-SDR device: {}", t.getMessage());
+            } finally {
+                device = null;
             }
         }
+
         publishCurrentSettings();
         super.doStop();
+    }
+
+    private void stopDispatchWorkers() {
+        if (outputAdsb != null) {
+            outputAdsb.stopDispatch();
+        }
+        if (outputAis != null) {
+            outputAis.stopDispatch();
+        }
     }
 
     private void stopKeepAliveExecutor() {
@@ -289,6 +323,7 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
     @Override
     public void cleanup() {
         stopKeepAliveExecutor();
+        stopDispatchWorkers();
         if (device != null) {
             try {
                 device.close();
