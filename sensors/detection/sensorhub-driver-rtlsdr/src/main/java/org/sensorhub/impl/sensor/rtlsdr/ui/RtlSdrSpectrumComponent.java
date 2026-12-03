@@ -222,6 +222,29 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
     private String lastOpMode = "SPECTRUM_AUDIO";
     private double lastSweepStart = 88.0;
     private double lastSweepStop = 108.0;
+    private int lastAudioVolume = -1;
+
+    /**
+     * Sends the complete receiver state (recording, gain, mode, volume, latest frame) to the
+     * browser. Called on attach, and when the component becomes visible again (e.g. its tab
+     * is re-selected), because the browser-side widget is rebuilt with HTML defaults.
+     */
+    public void pushFullState() {
+        lastRecordingState = driver.isRecordingAudio();
+        lastAutoGainState = driver.getConfiguration().autoGain;
+        lastTunerGainState = driver.getConfiguration().tunerGain;
+        lastOpMode = driver.getConfiguration().operatingMode != null ? driver.getConfiguration().operatingMode.name() : "SPECTRUM_AUDIO";
+        lastSweepStart = driver.getConfiguration().sweepStartFrequency;
+        lastSweepStop = driver.getConfiguration().sweepStopFrequency;
+        lastAudioVolume = driver.getConfiguration().audioVolume;
+
+        callFunction("updateRecordingState", lastRecordingState,
+                driver.getAudioRecorder() != null ? driver.getAudioRecorder().getCurrentFilePath() : "");
+        callFunction("updateTunerGainState", lastAutoGainState, lastTunerGainState);
+        callFunction("updateOperatingModeState", lastOpMode, lastSweepStart, lastSweepStop);
+        callFunction("updateAudioVolumeState", lastAudioVolume);
+        pushLatestFrame();
+    }
 
     @Override
     public void attach() {
@@ -235,18 +258,7 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
         }
 
         // Send initial state immediately
-        lastRecordingState = driver.isRecordingAudio();
-        lastAutoGainState = driver.getConfiguration().autoGain;
-        lastTunerGainState = driver.getConfiguration().tunerGain;
-        lastOpMode = driver.getConfiguration().operatingMode != null ? driver.getConfiguration().operatingMode.name() : "SPECTRUM_AUDIO";
-        lastSweepStart = driver.getConfiguration().sweepStartFrequency;
-        lastSweepStop = driver.getConfiguration().sweepStopFrequency;
-
-        callFunction("updateRecordingState", lastRecordingState,
-                driver.getAudioRecorder() != null ? driver.getAudioRecorder().getCurrentFilePath() : "");
-        callFunction("updateTunerGainState", lastAutoGainState, lastTunerGainState);
-        callFunction("updateOperatingModeState", lastOpMode, lastSweepStart, lastSweepStop);
-        pushLatestFrame();
+        pushFullState();
 
         // Start high-responsiveness 25 Hz refresh timer (every 40 ms)
         pushTimer = new Timer("RtlSdrSpectrumPush-" + driver.getLocalID(), true);
@@ -286,11 +298,18 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
                         lastSweepStop = currentSweepStop;
                     }
 
+                    // Keeps the slider in step with Apply Changes and ConSys/other clients
+                    int currentVolume = driver.getConfiguration().audioVolume;
+                    boolean volumeChanged = currentVolume != lastAudioVolume;
+                    if (volumeChanged) {
+                        lastAudioVolume = currentVolume;
+                    }
+
                     RtlSdrOutputSpectrum output = driver.getOutputSpectrum();
                     RtlSdrOutputSpectrum.SpectrumFrame frame = (output != null) ? output.getLatestSpectrumFrame() : null;
                     boolean frameChanged = (frame != null && frame.timestamp != lastFrameTimestamp);
 
-                    if (recStateChanged || gainStateChanged || modeStateChanged || frameChanged) {
+                    if (recStateChanged || gainStateChanged || modeStateChanged || volumeChanged || frameChanged) {
                         if (frame != null) {
                             lastFrameTimestamp = frame.timestamp;
                         }
@@ -305,6 +324,9 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
                             }
                             if (modeStateChanged) {
                                 callFunction("updateOperatingModeState", currentOpMode, currentSweepStart, currentSweepStop);
+                            }
+                            if (volumeChanged) {
+                                callFunction("updateAudioVolumeState", currentVolume);
                             }
                             if (frameChanged) {
                                 pushLatestFrame();

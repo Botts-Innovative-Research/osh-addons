@@ -42,7 +42,7 @@ public class RtlSdrAudioDemodulator {
 
     // State
     private volatile AudioDemodMode mode = AudioDemodMode.OFF;
-    private volatile float volume = 0.8f;
+    private volatile float volume = 0.4f;
     private volatile float squelchThresholdDb = -65.0f;
 
     // Static Hilbert Transform FIR filter (31 taps, Blackman window, odd-symmetric)

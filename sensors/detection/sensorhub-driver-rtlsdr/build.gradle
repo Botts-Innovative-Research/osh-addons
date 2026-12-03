@@ -10,6 +10,17 @@ dependencies {
     testImplementation('junit:junit:4.13.1')
 }
 
+// bundle the module readme so the Admin UI README tab can display it
+tasks.register('copyReadme', Copy) {
+    from "${projectDir}/README.md"
+    into "${projectDir}/src/main/resources/org/sensorhub/impl/sensor/rtlsdr"
+    onlyIf { file("${projectDir}/README.md").exists() }
+}
+
+processResources {
+    dependsOn copyReadme
+}
+
 // exclude tests requiring connection to the sensor
 // these have to be run manually
 test {

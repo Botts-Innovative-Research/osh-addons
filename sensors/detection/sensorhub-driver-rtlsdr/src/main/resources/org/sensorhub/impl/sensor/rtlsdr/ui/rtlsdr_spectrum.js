@@ -379,8 +379,8 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
 
                 <div class="rtlsdr-group">
                     <span class="rtlsdr-label">Vol:</span>
-                    <input type="range" id="volumeSlider" class="rtlsdr-slider" min="0" max="100" value="80" title="Audio Volume (0-100%)" />
-                    <span id="volumeVal" style="font-size: 11px; width: 28px; font-family: monospace;">80%</span>
+                    <input type="range" id="volumeSlider" class="rtlsdr-slider" min="0" max="100" value="40" title="Audio Volume (0-100%)" />
+                    <span id="volumeVal" style="font-size: 11px; width: 28px; font-family: monospace;">40%</span>
 
                     <span class="rtlsdr-label" title="Squelch Threshold in dBFS (Mutes static when below threshold)">Sql:</span>
                     <input type="range" id="squelchSlider" class="rtlsdr-slider" min="-100" max="-30" value="-65" title="Squelch Cutoff dBFS" />
@@ -526,8 +526,9 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
             if (AudioContextClass) {
                 audioCtx = new AudioContextClass({ sampleRate: 48000 });
                 audioGainNode = audioCtx.createGain();
-                var vol = parseInt(volumeSlider.value, 10) / 100.0;
-                audioGainNode.gain.setValueAtTime(vol, audioCtx.currentTime);
+                // Volume is applied by the driver's demodulator; keep browser gain at unity
+                // so the slider value is not applied twice
+                audioGainNode.gain.setValueAtTime(1.0, audioCtx.currentTime);
                 audioGainNode.connect(audioCtx.destination);
             }
         }
@@ -605,9 +606,6 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
         var val = parseInt(this.value, 10);
         volumeVal.textContent = val + "%";
         var volNorm = val / 100.0;
-        if (audioGainNode && audioCtx) {
-            audioGainNode.gain.setValueAtTime(volNorm, audioCtx.currentTime);
-        }
         if (self.setAudioVolume) {
             self.setAudioVolume(volNorm);
         }
@@ -721,6 +719,14 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
         if (self.setAutoGain) self.setAutoGain(false);
         if (self.setGain) self.setGain(gainVal);
     });
+
+    self.updateAudioVolumeState = function(volumePct) {
+        var v = Math.max(0, Math.min(100, Math.round(volumePct)));
+        if (document.activeElement !== volumeSlider) {
+            volumeSlider.value = v;
+            volumeVal.textContent = v + "%";
+        }
+    };
 
     self.updateTunerGainState = function(autoGain, gainDb) {
         if (autoGain) {
