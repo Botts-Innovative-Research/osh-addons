@@ -250,7 +250,6 @@ The driver supports four primary operating modes configured via the `operatingMo
 | `agcMode` | boolean | Enable RTL2832 digital AGC | `false` |
 | `ppmCorrection` | int | Frequency oscillator offset in PPM | `0` |
 | `directSampling` | int | Direct HF sampling mode (`0`=Off, `1`=I-branch, `2`=Q-branch) | `0` |
-| `fftSize` | int | FFT size for stare mode (`512`, `1024`, `2048`) | `1024` |
 | `audioMode` | Enum | Demodulator mode (`OFF`, `WFM`, `NFM`, `AM`, `USB`, `LSB`, `CW`) | `OFF` |
 | `audioVolume` | int | Audio volume percentage (`0` to `100`) | `40` |
 | `squelchThreshold`| double | Squelch cutoff threshold in dBFS | `-65.0` |

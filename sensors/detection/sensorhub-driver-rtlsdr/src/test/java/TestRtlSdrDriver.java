@@ -43,7 +43,6 @@ public class TestRtlSdrDriver {
         assertEquals(98.0, config.centerFrequency, 0.001);
         assertEquals(2048000, config.sampleRate);
         assertTrue(config.autoGain);
-        assertEquals(1024, config.fftSize);
         assertEquals(RtlSdrConfig.OperatingMode.SPECTRUM_AUDIO, config.operatingMode);
         assertEquals(RtlSdrConfig.AudioDemodMode.OFF, config.audioMode);
     }
@@ -237,14 +236,13 @@ public class TestRtlSdrDriver {
     public void testSpectrumProcessing() {
         RtlSdrDriver driver = new RtlSdrDriver();
         RtlSdrConfig config = new RtlSdrConfig();
-        config.fftSize = 512;
         driver.setConfiguration(config);
 
         RtlSdrOutputSpectrum spectrum = new RtlSdrOutputSpectrum(driver);
         spectrum.doInit();
 
         // Generate synthetic silence (all 127 = 0 amplitude in unsigned 8-bit)
-        byte[] dummyBuffer = new byte[1024];
+        byte[] dummyBuffer = new byte[RtlSdrOutputSpectrum.FFT_SIZE * 2];
         for (int i = 0; i < dummyBuffer.length; i++) {
             dummyBuffer[i] = (byte) 127;
         }

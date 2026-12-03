@@ -160,19 +160,9 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
     @Override
     protected boolean execCommand(DataBlock cmdData) throws CommandException {
         DataRecord commandData;
-        int numInputs = 0;
-        if (cmdData instanceof org.vast.data.DataBlockTuple) {
-            org.vast.data.DataBlockTuple tuple = (org.vast.data.DataBlockTuple) cmdData;
-            try {
-                java.lang.reflect.Field f = org.vast.data.DataBlockTuple.class.getDeclaredField("blockArray");
-                f.setAccessible(true);
-                Object[] arr = (Object[]) f.get(tuple);
-                if (arr != null) numInputs = arr.length;
-            } catch (Exception ignored) {
-            }
-        }
-
-        // If client sent 7 fields (from a client that cached the older schema), decode with 7-field structure
+        // All fields are scalars, so the atom count equals the field count.
+        // A client that cached the older 7-field schema (no recordAudio) sends 7 atoms.
+        int numInputs = cmdData.getAtomCount();
         if (numInputs == 7 && commandDataStructLegacy != null) {
             commandData = commandDataStructLegacy.copy();
         } else {
@@ -190,10 +180,27 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
         RtlSdrConfig config = parentSensor.getConfiguration();
         java.util.List<String> errors = new java.util.ArrayList<>();
 
-        // 1. Center Frequency
+        // 1. Operating Mode (first: frequency and sample rate depend on it)
+        try {
+            Category opModeField = (Category) commandData.getField(FIELD_OPERATING_MODE);
+            if (opModeField != null && opModeField.getValue() != null && !opModeField.getValue().trim().isEmpty()) {
+                String opModeStr = opModeField.getValue().trim();
+                RtlSdrConfig.OperatingMode newOpMode = RtlSdrConfig.OperatingMode.valueOf(opModeStr);
+                if (config == null || newOpMode != parentSensor.getOperatingMode()) {
+                    log.info("Setting operating mode via Command Input: {}", newOpMode);
+                    parentSensor.setOperatingMode(newOpMode);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Error setting operating mode: {}", e.getMessage());
+            errors.add("operating mode: " + e.getMessage());
+        }
+
+        // 2. Center Frequency (ADS-B/AIS use fixed tuning: ignore the echoed value so it
+        //    doesn't overwrite the frequency saved for SPECTRUM_AUDIO)
         try {
             Quantity freqField = (Quantity) commandData.getField(FIELD_CENTER_FREQ);
-            if (freqField != null) {
+            if (freqField != null && !parentSensor.isFixedTuningMode()) {
                 double newFreq = freqField.getValue();
                 if (newFreq > 0.0 && (config == null || Math.abs(newFreq - config.centerFrequency) > 1e-4)) {
                     log.info("Tuning center frequency via Command Input: {} MHz", newFreq);
@@ -205,7 +212,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             errors.add("center frequency: " + e.getMessage());
         }
 
-        // 2. Tuner Gain
+        // 3. Tuner Gain
         try {
             Category gainField = (Category) commandData.getField(FIELD_GAIN);
             if (gainField != null && gainField.getValue() != null && !gainField.getValue().trim().isEmpty()) {
@@ -220,7 +227,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             errors.add("tuner gain: " + e.getMessage());
         }
 
-        // 3. Auto Gain Control
+        // 4. Auto Gain Control
         try {
             Boolean autoGainField = (Boolean) commandData.getField(FIELD_AUTO_GAIN);
             if (autoGainField != null) {
@@ -235,10 +242,10 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             errors.add("auto gain: " + e.getMessage());
         }
 
-        // 4. Sample Rate (only change if explicitly modified from current rate)
+        // 5. Sample Rate (only if changed; ignored in fixed-tuning modes)
         try {
             Quantity sampleRateField = (Quantity) commandData.getField(FIELD_SAMPLE_RATE);
-            if (sampleRateField != null) {
+            if (sampleRateField != null && !parentSensor.isFixedTuningMode()) {
                 int newRate = (int) Math.round(sampleRateField.getValue());
                 if (newRate > 0 && config != null && newRate != config.sampleRate) {
                     log.info("Setting sample rate via Command Input: {} Hz", newRate);
@@ -250,7 +257,7 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
             errors.add("sample rate: " + e.getMessage());
         }
 
-        // 5. Digital AGC
+        // 6. Digital AGC
         try {
             Boolean agcField = (Boolean) commandData.getField(FIELD_AGC_MODE);
             if (agcField != null) {
@@ -263,22 +270,6 @@ public class RtlSdrControlReceiver extends AbstractSensorControl<RtlSdrDriver> {
         } catch (Exception e) {
             log.warn("Error setting digital AGC: {}", e.getMessage());
             errors.add("digital AGC: " + e.getMessage());
-        }
-
-        // 6. Operating Mode
-        try {
-            Category opModeField = (Category) commandData.getField(FIELD_OPERATING_MODE);
-            if (opModeField != null && opModeField.getValue() != null && !opModeField.getValue().trim().isEmpty()) {
-                String opModeStr = opModeField.getValue().trim();
-                RtlSdrConfig.OperatingMode newOpMode = RtlSdrConfig.OperatingMode.valueOf(opModeStr);
-                if (config == null || newOpMode != config.operatingMode) {
-                    log.info("Setting operating mode via Command Input: {}", newOpMode);
-                    parentSensor.setOperatingMode(newOpMode);
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Error setting operating mode: {}", e.getMessage());
-            errors.add("operating mode: " + e.getMessage());
         }
 
         // 7. Audio Demodulation Mode

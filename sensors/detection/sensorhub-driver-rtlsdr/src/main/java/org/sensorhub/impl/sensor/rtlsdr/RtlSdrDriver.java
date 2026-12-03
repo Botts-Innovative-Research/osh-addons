@@ -47,6 +47,12 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
     static final String UID_PREFIX = "urn:osh:sensor:rtlsdr:";
     static final String XML_PREFIX = "rtlSdr";
 
+    // Fixed tuning used by the decoder modes (the user's center frequency / sample rate are kept for SPECTRUM_AUDIO)
+    static final double ADSB_FREQ_MHZ = 1090.0;
+    static final int ADSB_SAMPLE_RATE = 2_000_000;
+    static final double AIS_FREQ_MHZ = 162.0;
+    static final int AIS_SAMPLE_RATE = 2_048_000;
+
     private RtlSdrDevice device;
     private RtlSdrControlReceiver controlReceiver;
     private RtlSdrOutputSettings outputSettings;
@@ -110,16 +116,26 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
 
     @Override
     public synchronized void updateConfig(RtlSdrConfig newConfig) throws SensorHubException {
-        if (isStarted() && device != null && device.isOpen() && newConfig.deviceIndex == config.deviceIndex) {
+        // Changes to identity or output structure need a full stop -> re-init -> start
+        boolean needsReinit = !java.util.Objects.equals(newConfig.serialNumber, config.serialNumber)
+                || newConfig.deviceIndex != config.deviceIndex;
+
+        if (!needsReinit && isStarted() && device != null && device.isOpen()) {
+            // Apply tuning/audio changes in place on the open device
+            RtlSdrConfig.OperatingMode prevMode = getOperatingMode();
             this.config = newConfig;
+            RtlSdrConfig.OperatingMode newMode = getOperatingMode();
             try {
+                if (prevMode == RtlSdrConfig.OperatingMode.SWEEP_SURVEY && newMode != prevMode) {
+                    stopSweep();
+                }
                 configureDevice();
                 audioDemodulator.setMode(config.audioMode);
                 audioDemodulator.setVolume(config.audioVolume / 100.0f);
                 audioDemodulator.setSquelchThresholdDb((float) config.squelchThreshold);
                 audioDemodulator.setCwBfoPitchHz((float) config.cwBfoToneHz);
-                if (outputAdsb != null && outputAdsb.getDecoder() != null) {
-                    outputAdsb.getDecoder().setReceiverLocation(config.receiverLat, config.receiverLon);
+                if (newMode == RtlSdrConfig.OperatingMode.SWEEP_SURVEY) {
+                    sweepEngine.start(); // no-op if already running
                 }
                 publishCurrentSettings();
             } catch (IOException e) {
@@ -134,36 +150,55 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
         super.updateConfig(newConfig);
     }
 
+    /**
+     * @return the active operating mode, never null
+     */
+    public RtlSdrConfig.OperatingMode getOperatingMode() {
+        return config.operatingMode != null ? config.operatingMode : RtlSdrConfig.OperatingMode.SPECTRUM_AUDIO;
+    }
+
+    /**
+     * @return true if the current mode uses a fixed frequency and sample rate (ADS-B, AIS)
+     */
+    public boolean isFixedTuningMode() {
+        RtlSdrConfig.OperatingMode mode = getOperatingMode();
+        return mode == RtlSdrConfig.OperatingMode.ADSB_RECEIVER || mode == RtlSdrConfig.OperatingMode.AIS_RECEIVER;
+    }
+
+    /**
+     * @return the center frequency (MHz) the tuner uses in the current mode
+     */
+    public double getEffectiveCenterFrequency() {
+        switch (getOperatingMode()) {
+            case ADSB_RECEIVER: return ADSB_FREQ_MHZ;
+            case AIS_RECEIVER: return AIS_FREQ_MHZ;
+            default: return config.centerFrequency;
+        }
+    }
+
+    /**
+     * @return the sample rate (Hz) the tuner uses in the current mode
+     */
+    public int getEffectiveSampleRate() {
+        switch (getOperatingMode()) {
+            case ADSB_RECEIVER: return ADSB_SAMPLE_RATE;
+            case AIS_RECEIVER: return AIS_SAMPLE_RATE;
+            default: return config.sampleRate;
+        }
+    }
+
     private void configureDevice() throws IOException {
-        // Apply presets based on operating mode
-        if (config.operatingMode == RtlSdrConfig.OperatingMode.ADSB_RECEIVER) {
-            config.centerFrequency = 1090.0;
-            config.sampleRate = 2000000;
-            config.audioMode = RtlSdrConfig.AudioDemodMode.OFF;
-            if (outputAdsb != null && outputAdsb.getDecoder() != null) {
-                outputAdsb.getDecoder().setReceiverLocation(config.receiverLat, config.receiverLon);
-            }
-        } else if (config.operatingMode == RtlSdrConfig.OperatingMode.AIS_RECEIVER) {
-            config.centerFrequency = 162.0;
-            config.sampleRate = 2048000;
-            config.audioMode = RtlSdrConfig.AudioDemodMode.OFF;
+        // Mode presets are derived, not written into config, so the user's own
+        // center frequency and sample rate survive a trip through ADS-B/AIS mode
+        if (outputAdsb != null && outputAdsb.getDecoder() != null) {
+            outputAdsb.getDecoder().setReceiverLocation(config.receiverLat, config.receiverLon);
         }
 
         // Configure sample rate first
-        device.setSampleRate(config.sampleRate);
+        device.setSampleRate(getEffectiveSampleRate());
 
-        // Direct sampling check: frequencies below 24 MHz require direct sampling mode 2 (Q-branch)
-        if (config.centerFrequency < 24.0 && config.directSampling == 0) {
-            device.setDirectSampling(2);
-        } else if (config.directSampling != 0) {
-            device.setDirectSampling(config.directSampling);
-        } else {
-            device.setDirectSampling(0);
-        }
-
-        // Configure center frequency (convert MHz to Hz)
-        long centerFreqHz = Math.round(config.centerFrequency * 1_000_000.0);
-        device.setCenterFreq(centerFreqHz);
+        // Configure center frequency (and direct sampling mode)
+        applyFrequency(getEffectiveCenterFrequency());
 
         // Configure gain
         if (config.autoGain) {
@@ -174,10 +209,31 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
             device.setTunerGain(gainTenths);
         }
 
-        // Configure AGC, PPM
+        // Configure AGC, PPM (librtlsdr rejects setting the value it already has)
         device.setAgcMode(config.agcMode);
-        if (config.ppmCorrection != 0) {
+        if (device.getFreqCorrection() != config.ppmCorrection) {
             device.setFreqCorrection(config.ppmCorrection);
+        }
+    }
+
+    /**
+     * Tunes the device, engaging direct sampling below 24 MHz where R820T-type tuners cannot tune.
+     */
+    private void applyFrequency(double freqMHz) throws IOException {
+        if (freqMHz < 24.0 && config.directSampling == 0) {
+            device.setDirectSampling(2); // Q-branch
+        } else {
+            device.setDirectSampling(config.directSampling);
+        }
+        device.setCenterFreq(Math.round(freqMHz * 1_000_000.0));
+    }
+
+    private void stopSweep() {
+        if (sweepEngine.isRunning()) {
+            sweepEngine.stop();
+        }
+        if (outputSpectrum != null) {
+            outputSpectrum.resetFrame();
         }
     }
 
@@ -346,16 +402,12 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
 
     public synchronized void setCenterFrequency(double freqMHz) throws CommandException {
         config.centerFrequency = freqMHz;
-        long freqHz = Math.round(freqMHz * 1_000_000.0);
-        if (device != null && device.isOpen()) {
+        if (isFixedTuningMode()) {
+            // Remembered for SPECTRUM_AUDIO; retuning now would break the ADS-B/AIS decoder
+            getLogger().info("Center frequency {} MHz stored; not applied while in {} mode", freqMHz, getOperatingMode());
+        } else if (device != null && device.isOpen()) {
             try {
-                // Tuners like R820T cannot tune below 24 MHz; automatically engage Direct Sampling mode 2 (Q-branch)
-                if (freqMHz < 24.0) {
-                    device.setDirectSampling(2);
-                } else if (config.directSampling == 0) {
-                    device.setDirectSampling(0);
-                }
-                device.setCenterFreq(freqHz);
+                applyFrequency(freqMHz);
             } catch (IOException e) {
                 throw new CommandException("Failed to set center frequency: " + e.getMessage(), e);
             }
@@ -391,7 +443,9 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
 
     public synchronized void setSampleRate(int rateHz) throws CommandException {
         config.sampleRate = rateHz;
-        if (device != null && device.isOpen()) {
+        if (isFixedTuningMode()) {
+            getLogger().info("Sample rate {} Hz stored; not applied while in {} mode", rateHz, getOperatingMode());
+        } else if (device != null && device.isOpen()) {
             try {
                 device.setSampleRate(rateHz);
             } catch (IOException e) {
@@ -421,61 +475,61 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
         if (device == null) return;
         device.clearSampleListeners();
         device.addSampleListener((buffer, len) -> {
-            long currentFreqHz = Math.round(config.centerFrequency * 1_000_000.0);
-            RtlSdrConfig.OperatingMode mode = config.operatingMode != null ? config.operatingMode : RtlSdrConfig.OperatingMode.SPECTRUM_AUDIO;
-            switch (mode) {
+            long freqHz = Math.round(getEffectiveCenterFrequency() * 1_000_000.0);
+            int rate = getEffectiveSampleRate();
+            switch (getOperatingMode()) {
                 case SWEEP_SURVEY:
-                    if (sweepEngine != null && sweepEngine.isRunning()) {
+                    if (sweepEngine.isRunning()) {
                         sweepEngine.onSamples(buffer, len);
                     }
                     break;
                 case ADSB_RECEIVER:
                     if (outputAdsb != null) {
-                        outputAdsb.processSamples(buffer, len, config.sampleRate);
+                        outputAdsb.processSamples(buffer, len, rate);
                     }
                     if (outputSpectrum != null) {
-                        outputSpectrum.processSamples(buffer, len, 1090_000_000L, config.sampleRate);
+                        outputSpectrum.processSamples(buffer, len, freqHz, rate);
                     }
                     break;
                 case AIS_RECEIVER:
                     if (outputAis != null) {
-                        outputAis.processSamples(buffer, len, config.sampleRate);
+                        outputAis.processSamples(buffer, len, rate);
                     }
                     if (outputSpectrum != null) {
-                        outputSpectrum.processSamples(buffer, len, 162_000_000L, config.sampleRate);
+                        outputSpectrum.processSamples(buffer, len, freqHz, rate);
                     }
                     break;
                 case SPECTRUM_AUDIO:
                 default:
                     if (outputSpectrum != null) {
-                        outputSpectrum.processSamples(buffer, len, currentFreqHz, config.sampleRate);
+                        outputSpectrum.processSamples(buffer, len, freqHz, rate);
                     }
-                    if (audioDemodulator != null) {
-                        audioDemodulator.processSamples(buffer, len, config.sampleRate);
-                    }
+                    audioDemodulator.processSamples(buffer, len, rate);
                     break;
             }
         });
     }
 
     public synchronized void setOperatingMode(RtlSdrConfig.OperatingMode mode) {
-        RtlSdrConfig.OperatingMode prevMode = config.operatingMode;
+        RtlSdrConfig.OperatingMode prevMode = getOperatingMode();
         config.operatingMode = mode;
-        if (device != null && device.isOpen() && isStarted()) {
+        if (mode != prevMode && device != null && device.isOpen() && isStarted()) {
             try {
+                if (prevMode == RtlSdrConfig.OperatingMode.SWEEP_SURVEY) {
+                    stopSweep();
+                }
                 if (mode == RtlSdrConfig.OperatingMode.SWEEP_SURVEY) {
                     sweepEngine.start();
                 } else {
-                    if (sweepEngine.isRunning()) {
-                        sweepEngine.stop();
-                    }
-                    // Reset spectrum output latestFrame so UI immediately switches off wide sweep
+                    // Clear the old frame so the UI switches immediately, then retune for the new mode
                     if (outputSpectrum != null) {
                         outputSpectrum.resetFrame();
                     }
-                    // Retune device back to centerFrequency
-                    long freqHz = Math.round(config.centerFrequency * 1_000_000.0);
-                    device.setCenterFreq(freqHz);
+                    if (mode == RtlSdrConfig.OperatingMode.ADSB_RECEIVER && outputAdsb != null && outputAdsb.getDecoder() != null) {
+                        outputAdsb.getDecoder().setReceiverLocation(config.receiverLat, config.receiverLon);
+                    }
+                    device.setSampleRate(getEffectiveSampleRate());
+                    applyFrequency(getEffectiveCenterFrequency());
                 }
             } catch (Throwable t) {
                 getLogger().error("Error switching operating mode to {}: {}", mode, t.getMessage(), t);
@@ -679,8 +733,8 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
     private void publishCurrentSettings() {
         if (outputSettings != null) {
             outputSettings.publishSettings(
-                    config.centerFrequency,
-                    config.sampleRate,
+                    getEffectiveCenterFrequency(),
+                    getEffectiveSampleRate(),
                     config.tunerGain,
                     config.autoGain,
                     config.agcMode,

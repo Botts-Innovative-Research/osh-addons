@@ -61,13 +61,20 @@ public class RtlSdrOutputSpectrum extends AbstractSensorOutput<RtlSdrDriver> {
     private DataArray freqAxisArray;
     private DataArray amplitudeArray;
 
-    private int fftSize = 1024;
+    /**
+     * Stare-mode FFT size: 1024 bins over the ~2 MHz span (~2 kHz per bin) is a good balance of
+     * resolution and CPU at 25 fps. Fixed on purpose: not a user setting. Sweep mode uses its own
+     * smaller FFT per hop (see RtlSdrSweepEngine.FFT_SIZE).
+     */
+    public static final int FFT_SIZE = 1024;
+
+    private int fftSize = FFT_SIZE;
     private float[] window;
     private long lastStareProcessTime = 0;
 
     public RtlSdrOutputSpectrum(RtlSdrDriver parentSensor) {
         super(SENSOR_OUTPUT_NAME, parentSensor);
-        initFFT(1024);
+        initFFT(FFT_SIZE);
     }
 
     public void doInit() {
@@ -124,12 +131,9 @@ public class RtlSdrOutputSpectrum extends AbstractSensorOutput<RtlSdrDriver> {
 
         dataEncoding = sweFactory.newTextEncoding(",", "\n");
 
-        if (parentSensor != null && parentSensor.getConfiguration() != null) {
-            initFFT(parentSensor.getConfiguration().fftSize);
-        }
     }
 
-    public synchronized void initFFT(int size) {
+    private synchronized void initFFT(int size) {
         // Enforce power of 2
         int p = 1;
         while (p < size && p < 16384) {

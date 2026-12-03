@@ -18,8 +18,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -38,6 +42,9 @@ public class RtlSdrDevice {
     private int currentDirectSamplingMode = -1;
     private int currentSampleRate = -1;
     private Thread readerThread = null;
+    private Thread dispatchThread = null;
+    private BlockingQueue<byte[]> sampleQueue = null;
+    private final AtomicLong droppedBuffers = new AtomicLong();
     private volatile boolean streaming = false;
     private final AtomicLong totalBytesReceived = new AtomicLong();
 
@@ -296,18 +303,32 @@ public class RtlSdrDevice {
         }
         streaming = true;
         totalBytesReceived.set(0);
+        droppedBuffers.set(0);
+
+        // Reading and processing run on separate threads so a USB read is always pending:
+        // if listeners (FFT, stereo demod) ran on the reader thread, the dongle's small
+        // internal FIFO would overflow during processing and samples would be lost.
+        // Capacity ~2 s of samples at 2 MS/s with the default 15 x 256 KB.
+        final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(Math.max(8, bufNum * 2));
+        sampleQueue = queue;
 
         final Pointer dev = devPointer;
         final int readLen = Math.max(512, (bufLen / 512) * 512);
-        Thread t = new Thread(() -> readLoop(dev, readLen), "RtlSdr-SyncReader");
-        t.setDaemon(true);
-        readerThread = t;
-        t.start();
+        Thread reader = new Thread(() -> readLoop(dev, readLen, queue), "RtlSdr-SyncReader");
+        reader.setDaemon(true);
+        reader.setPriority(Thread.MAX_PRIORITY);
+        Thread dispatcher = new Thread(() -> dispatchLoop(queue), "RtlSdr-SampleDispatch");
+        dispatcher.setDaemon(true);
+        readerThread = reader;
+        dispatchThread = dispatcher;
+        dispatcher.start();
+        reader.start();
     }
 
-    private void readLoop(Pointer dev, int readLen) {
+    private void readLoop(Pointer dev, int readLen, BlockingQueue<byte[]> queue) {
         logger.info("Starting RTL-SDR sync read streaming (bufLen={})...", readLen);
         IntByReference nRead = new IntByReference();
+        long lastDropLog = 0;
         try {
             while (streaming) {
                 // Fresh buffer per read: listeners may keep a reference to the array
@@ -324,15 +345,21 @@ public class RtlSdrDevice {
                 if (len <= 0) {
                     continue;
                 }
-                long total = totalBytesReceived.addAndGet(len);
-                if (total <= len || total % ((long) len * 20) < len) {
-                    logger.debug("Received RTL-SDR sample buffer: len={}, totalBytes={}", len, total);
+                if (len < readLen) {
+                    buf = Arrays.copyOf(buf, len);
                 }
-                for (SampleListener listener : listeners) {
-                    try {
-                        listener.onSamples(buf, len);
-                    } catch (Exception e) {
-                        logger.error("Error in RTL-SDR sample listener", e);
+                totalBytesReceived.addAndGet(len);
+
+                // Never block the reader: if processing falls behind, drop the oldest
+                // buffer to keep latency bounded and report it
+                if (!queue.offer(buf)) {
+                    queue.poll();
+                    queue.offer(buf);
+                    long dropped = droppedBuffers.incrementAndGet();
+                    long now = System.currentTimeMillis();
+                    if (now - lastDropLog > 5000) {
+                        lastDropLog = now;
+                        logger.warn("RTL-SDR sample processing is falling behind: {} buffers dropped so far", dropped);
                     }
                 }
             }
@@ -346,23 +373,72 @@ public class RtlSdrDevice {
         }
     }
 
+    private void dispatchLoop(BlockingQueue<byte[]> queue) {
+        long count = 0;
+        try {
+            while (streaming || !queue.isEmpty()) {
+                byte[] buf = queue.poll(100, TimeUnit.MILLISECONDS);
+                if (buf == null) {
+                    continue;
+                }
+                if (!streaming) {
+                    break; // stopping: discard what is left
+                }
+                if (++count % 20 == 1) {
+                    logger.debug("Received RTL-SDR sample buffer: len={}, totalBytes={}, queued={}, dropped={}",
+                            buf.length, totalBytesReceived.get(), queue.size(), droppedBuffers.get());
+                }
+                for (SampleListener listener : listeners) {
+                    try {
+                        listener.onSamples(buf, buf.length);
+                    } catch (Exception e) {
+                        logger.error("Error in RTL-SDR sample listener", e);
+                    }
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            queue.clear();
+            logger.debug("RTL-SDR sample dispatch loop ended");
+        }
+    }
+
+    /**
+     * @return number of sample buffers dropped because processing could not keep up
+     */
+    public long getDroppedBufferCount() {
+        return droppedBuffers.get();
+    }
+
     public void stopStreaming() {
-        Thread t;
+        Thread reader;
+        Thread dispatcher;
         synchronized (this) {
             streaming = false;
-            t = readerThread;
+            reader = readerThread;
+            dispatcher = dispatchThread;
             readerThread = null;
+            dispatchThread = null;
+            sampleQueue = null;
         }
-        // Join outside the lock: each read returns within one buffer period (~65 ms at 2 MS/s)
-        if (t != null && t != Thread.currentThread()) {
-            try {
-                t.join(3000);
-                if (t.isAlive()) {
-                    logger.warn("RTL-SDR reader thread did not exit within 3 s");
-                }
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
+        // Join outside the lock: a read returns within one buffer period (~65 ms at 2 MS/s),
+        // and the dispatcher finishes its current listener call
+        joinQuietly(reader, "reader");
+        joinQuietly(dispatcher, "sample dispatch");
+    }
+
+    private void joinQuietly(Thread t, String name) {
+        if (t == null || t == Thread.currentThread()) {
+            return;
+        }
+        try {
+            t.join(3000);
+            if (t.isAlive()) {
+                logger.warn("RTL-SDR {} thread did not exit within 3 s", name);
             }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
     }
 

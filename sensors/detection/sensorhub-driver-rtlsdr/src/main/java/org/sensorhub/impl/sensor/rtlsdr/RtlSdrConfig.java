@@ -85,9 +85,6 @@ public class RtlSdrConfig extends SensorConfig {
     @DisplayInfo(label = "Direct Sampling Mode", desc = "0 = Disabled (tuner active), 1 = I-branch ADC direct sampling (HF), 2 = Q-branch ADC direct sampling (HF)")
     public int directSampling = 0;
 
-    @DisplayInfo(label = "FFT Size", desc = "FFT size for spectrum output (must be power of 2, e.g. 512, 1024, 2048)")
-    public int fftSize = 1024;
-
     @DisplayInfo(label = "Audio Demodulation Mode", desc = "Audio demodulator mode (OFF, AM, NFM, WFM)")
     public AudioDemodMode audioMode = AudioDemodMode.OFF;
 

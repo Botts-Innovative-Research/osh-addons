@@ -176,7 +176,7 @@ public class RtlSdrSpectrumComponent extends AbstractJavaScriptComponent {
             RtlSdrOutputSpectrum.SpectrumFrame frame = output.getLatestSpectrumFrame();
             if (frame == null) {
                 if (driver.isStarted()) {
-                    callFunction("setStatus", "WAITING", "Tuned to " + driver.getConfiguration().centerFrequency + " MHz. Awaiting samples...");
+                    callFunction("setStatus", "WAITING", "Tuned to " + driver.getEffectiveCenterFrequency() + " MHz. Awaiting samples...");
                 } else {
                     callFunction("setStatus", "STOPPED", "Receiver stopped. Click Start above.");
                 }
