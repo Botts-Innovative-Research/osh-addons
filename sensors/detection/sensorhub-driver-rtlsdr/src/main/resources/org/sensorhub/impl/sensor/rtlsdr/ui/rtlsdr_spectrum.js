@@ -309,7 +309,7 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
                         <button id="stepPlus100k" class="rtlsdr-btn rtlsdr-btn-secondary" title="Up 100 kHz">+100k</button>
                         <button id="stepPlus1M" class="rtlsdr-btn rtlsdr-btn-secondary" title="Up 1 MHz">+1M</button>
                         <span class="rtlsdr-label" style="margin-left:4px;">Span:</span>
-                        <span class="rtlsdr-badge" style="font-size:12px; font-weight:600; padding:2px 8px; color:#cbd5e1;">2.048 MHz</span>
+                        <span id="stareSpanBadge" class="rtlsdr-badge" style="font-size:12px; font-weight:600; padding:2px 8px; color:#cbd5e1;">2.048 MHz</span>
                     </div>
 
                     <!-- Sweep Mode Group -->
@@ -492,6 +492,7 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
     var waterfallCanvas = container.querySelector("#waterfallCanvas");
     var tooltip = container.querySelector("#tooltip");
     var spectrumRangeText = container.querySelector("#spectrumRangeText");
+    var stareSpanBadge = container.querySelector("#stareSpanBadge");
 
     // Audio DOM Elements
     var audioModeSelect = container.querySelector("#audioModeSelect");
@@ -1405,8 +1406,11 @@ window.org_sensorhub_impl_sensor_rtlsdr_ui_RtlSdrSpectrumComponent = function() 
             }
         }
 
-        var spanMhz = (sampleRateHz / 1e6).toFixed(3);
-        spectrumRangeText.textContent = "Span: " + spanMhz + " MHz (" + numBins + " bins)";
+        var spanText = sampleRateHz >= 1e6 ? (sampleRateHz / 1e6).toFixed(3) + " MHz" : (sampleRateHz / 1e3).toFixed(0) + " kHz";
+        spectrumRangeText.textContent = "Span: " + spanText + " (" + numBins + " bins)";
+        if (stareSpanBadge && stareSpanBadge.textContent !== spanText) {
+            stareSpanBadge.textContent = spanText;
+        }
 
 
         if (!state.smoothedBins || state.smoothedBins.length !== numBins) {

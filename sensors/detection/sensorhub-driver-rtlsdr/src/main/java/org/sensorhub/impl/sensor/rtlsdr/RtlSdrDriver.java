@@ -51,7 +51,9 @@ public class RtlSdrDriver extends AbstractSensorModule<RtlSdrConfig> {
     static final double ADSB_FREQ_MHZ = 1090.0;
     static final int ADSB_SAMPLE_RATE = 2_000_000;
     static final double AIS_FREQ_MHZ = 162.0;
-    static final int AIS_SAMPLE_RATE = 2_048_000;
+    // AIS channels are only +-25 kHz from 162.0 MHz: a narrow rate lets the dongle's own decimation
+    // filter reject strong nearby signals (NOAA weather radio at 162.40-162.55 MHz) and cuts CPU ~7x
+    static final int AIS_SAMPLE_RATE = 288_000;
 
     private RtlSdrDevice device;
     private RtlSdrControlReceiver controlReceiver;

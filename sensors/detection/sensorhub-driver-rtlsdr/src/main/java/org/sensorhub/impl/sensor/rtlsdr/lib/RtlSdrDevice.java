@@ -40,7 +40,7 @@ public class RtlSdrDevice {
     private Pointer devPointer = null;
     private int currentDeviceIndex = -1;
     private int currentDirectSamplingMode = -1;
-    private int currentSampleRate = -1;
+    private volatile int currentSampleRate = -1;
     private Thread readerThread = null;
     private Thread dispatchThread = null;
     private BlockingQueue<byte[]> sampleQueue = null;
@@ -332,8 +332,9 @@ public class RtlSdrDevice {
         try {
             while (streaming) {
                 // Fresh buffer per read: listeners may keep a reference to the array
-                byte[] buf = new byte[readLen];
-                int rc = nativeLib.rtlsdr_read_sync(dev, buf, readLen, nRead);
+                int want = readLengthForRate(readLen, currentSampleRate);
+                byte[] buf = new byte[want];
+                int rc = nativeLib.rtlsdr_read_sync(dev, buf, want, nRead);
                 if (!streaming) {
                     break;
                 }
@@ -345,7 +346,7 @@ public class RtlSdrDevice {
                 if (len <= 0) {
                     continue;
                 }
-                if (len < readLen) {
+                if (len < want) {
                     buf = Arrays.copyOf(buf, len);
                 }
                 totalBytesReceived.addAndGet(len);
@@ -371,6 +372,19 @@ public class RtlSdrDevice {
             streaming = false;
             logger.debug("RTL-SDR sync read loop ended");
         }
+    }
+
+    /**
+     * Keeps each buffer about as long in time as a full buffer at 2.048 MS/s (~64 ms), so at low
+     * sample rates (e.g. 288 kHz in AIS mode) consumers such as the spectrum display still get
+     * frequent updates. Rates of 2.048 MS/s and above use the full buffer length unchanged.
+     */
+    static int readLengthForRate(int fullLen, int rateHz) {
+        if (rateHz <= 0 || rateHz >= 2_048_000) {
+            return fullLen;
+        }
+        int len = (int) ((long) fullLen * rateHz / 2_048_000L);
+        return Math.max(16 * 512, (len / 512) * 512);
     }
 
     private void dispatchLoop(BlockingQueue<byte[]> queue) {

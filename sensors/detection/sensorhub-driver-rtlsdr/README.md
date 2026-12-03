@@ -234,7 +234,9 @@ The driver supports four primary operating modes configured via the `operatingMo
 3. **`ADSB_RECEIVER`**:
    - 1090 MHz Mode-S / ADS-B aircraft beacon decoder with real-time positional and velocity tracking.
 4. **`AIS_RECEIVER`**:
-   - 162.0 MHz Marine AIS vessel transponder decoder.
+   - Marine AIS decoder: tunes 162.000 MHz at 288 kS/s and receives both channels at once (A 161.975 MHz, B 162.025 MHz).
+   - Decodes position reports (types 1-3, 18, 19), static/voyage data (5, 24), base stations (4) and aids to navigation (21).
+   - The narrow sample rate keeps strong nearby NOAA weather radio (162.400-162.550 MHz) out of the AIS channels. Tuning errors up to about +-3 kHz (~18 ppm) are tracked automatically.
 
 ---
 
