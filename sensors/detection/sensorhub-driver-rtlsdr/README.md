@@ -39,6 +39,12 @@ Because the driver communicates directly with USB hardware via native C librarie
 1. **USB Driver**: The generic WinUSB driver (Windows) or `udev` rules (Linux).
 2. **Native Shared Library**: Bundled in the JAR for Windows 64-bit; system package `librtlsdr.so` (Linux).
 
+> **Note: the bundled native libraries are Windows-only.** The JAR contains 64-bit Windows builds of
+> `rtlsdr.dll` (osmocom rtl-sdr v0.5.3) and `libusb-1.0.dll` (1.0.20) only. On **Linux, Raspberry Pi / ARM,
+> and macOS** nothing is bundled: install `librtlsdr` from the system package manager (see
+> [Linux Setup](#linux--raspberry-pi-setup); on macOS, e.g. `brew install librtlsdr`, untested) so it can be
+> found on the system library path. 32-bit Windows is not supported by the bundled DLLs.
+
 ---
 
 ### Windows Setup

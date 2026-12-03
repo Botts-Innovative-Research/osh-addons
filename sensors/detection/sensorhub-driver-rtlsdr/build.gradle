@@ -30,7 +30,7 @@ test {
 // add info to OSGi manifest
 osgi {
     manifest {
-        attributes ('Bundle-Vendor': 'Botts Inc')
+        attributes ('Bundle-Vendor': 'GeoRobotiX, Inc')
         attributes ('Bundle-Activator': 'org.sensorhub.impl.sensor.rtlsdr.Activator')
     }
 }

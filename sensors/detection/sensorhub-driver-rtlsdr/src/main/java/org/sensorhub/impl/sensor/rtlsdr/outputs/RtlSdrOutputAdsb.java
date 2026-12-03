@@ -185,7 +185,8 @@ public class RtlSdrOutputAdsb extends AbstractSensorOutput<RtlSdrDriver> {
                 dataBlock = latestRecord.renew();
             }
 
-            double alt = !Double.isNaN(state.altBaroFt) ? state.altBaroFt : (!Double.isNaN(state.altGeoFt) ? state.altGeoFt : 0.0);
+            // Unknown values are published as NaN, not 0, so they can't be mistaken for real readings
+            double alt = !Double.isNaN(state.altBaroFt) ? state.altBaroFt : state.altGeoFt;
 
             int idx = 0;
             dataBlock.setDoubleValue(idx++, System.currentTimeMillis() / 1000.0);
@@ -194,10 +195,10 @@ public class RtlSdrOutputAdsb extends AbstractSensorOutput<RtlSdrDriver> {
             dataBlock.setDoubleValue(idx++, state.lat);
             dataBlock.setDoubleValue(idx++, state.lon);
             dataBlock.setDoubleValue(idx++, alt);
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.altBaroFt) ? state.altBaroFt : 0.0);
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.groundSpeed) ? state.groundSpeed : 0.0);
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.track) ? state.track : 0.0);
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.verticalRate) ? state.verticalRate : 0.0);
+            dataBlock.setDoubleValue(idx++, state.altBaroFt);
+            dataBlock.setDoubleValue(idx++, state.groundSpeed);
+            dataBlock.setDoubleValue(idx++, state.track);
+            dataBlock.setDoubleValue(idx++, state.verticalRate);
             dataBlock.setStringValue(idx++, state.squawk != null ? state.squawk : "");
             dataBlock.setBooleanValue(idx++, state.alert);
             dataBlock.setBooleanValue(idx++, state.emergency);

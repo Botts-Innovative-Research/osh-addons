@@ -194,12 +194,13 @@ public class RtlSdrOutputAis extends AbstractSensorOutput<RtlSdrDriver> {
             dataBlock.setLongValue(idx++, state.mmsi);
             dataBlock.setStringValue(idx++, state.vesselName != null ? state.vesselName : "");
             dataBlock.setStringValue(idx++, state.callsign != null ? state.callsign : "");
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.sog) ? state.sog : 0.0);
+            // Unknown values (incl. AIS "not available" codes) are published as NaN, not 0
+            dataBlock.setDoubleValue(idx++, state.sog);
             dataBlock.setBooleanValue(idx++, state.positionAccuracy);
             dataBlock.setDoubleValue(idx++, state.lat);
             dataBlock.setDoubleValue(idx++, state.lon);
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.cog) ? state.cog : 0.0);
-            dataBlock.setDoubleValue(idx++, !Double.isNaN(state.heading) ? state.heading : 0.0);
+            dataBlock.setDoubleValue(idx++, state.cog);
+            dataBlock.setDoubleValue(idx++, state.heading);
             dataBlock.setStringValue(idx++, state.navStatus != null ? state.navStatus : "");
             dataBlock.setStringValue(idx++, state.shipType != null ? state.shipType : "");
 
