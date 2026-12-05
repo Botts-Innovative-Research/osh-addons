@@ -34,7 +34,10 @@ public class AisDecoder {
     // or in AIS mode 288 kHz -> (no CIC stage) -> 57.6 kHz (FIR, /5), 6 samples per symbol
     private static final int STAGE1_TARGET_RATE = 256_000;
     public static final int CHANNEL_SAMPLE_RATE = 64_000; // 6.67 samples per symbol
-    private static final double CHANNEL_CUTOFF_HZ = 10_000.0; // GMSK +-2.4 kHz dev plus tuning error
+    // Channel filter -6 dB point. Measured on a 10-minute real capture (364 strong bursts): 6-7 kHz
+    // decodes all of them, 10 kHz loses ~23% to extra noise and interference. 7 kHz still passes
+    // the GMSK signal with +-3 kHz of tuning error.
+    private static final double CHANNEL_CUTOFF_HZ = 7_000.0;
     private static final int STAGE2_TAPS = 201;
 
     // Frequency-offset tracker (removes dongle tuning error from the discriminator output).
